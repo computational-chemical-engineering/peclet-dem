@@ -145,9 +145,8 @@ int main(int argc, char** argv) {
       const int nm = readi(P.manifoldCount);
 
       // 6. velocity solve (one iteration) + apply.
-      solveVelocity(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                    P.realIndices, P.growthRate, P.restitutionNormal, 0.0f, P.deltaVel,
-                    P.deltaAngVel, P.constraintCounts);
+      solveVelocity(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.growthRate,
+                    P.restitutionNormal, 0.0f, P.deltaVel, P.deltaAngVel, P.constraintCounts);
       applyVelocityDeltas(P.numParticles, P.velPred, P.angVelPred, P.deltaVel, P.deltaAngVel);
 
       // 7. re-integrate (persist v, predict x, integrate q).
