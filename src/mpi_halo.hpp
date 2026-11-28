@@ -256,22 +256,11 @@ inline void haloPackF4(V4 field, peclet::core::View<F4> owned, int n) {
       "peclet::dem::halo::packF4", Kokkos::RangePolicy<CpExec>(0, n),
       KOKKOS_LAMBDA(int i) { owned(i) = F4{field(i, 0), field(i, 1), field(i, 2), field(i, 3)}; });
 }
-// The ghost slots a ghost kernel visits: topology ghost g in [0, ng) lives at the canonical SoA
-// slot no + slot(g) (no = the owned count).
-struct GhostRange {
-  Vi slot;
-  int no;
-  int ng;
-};
-
 // ghost[g] -> field(no+slot(g),:), optionally adding the per-ghost periodic image shift (positions
 // only). `slot` maps the topology's ghost index (message-arrival block order) to the canonical
 // slot (ascending source rank); shift stays indexed by the topology's g.
 inline void haloUnpackF3(V3 field, peclet::core::View<F3> ghost, peclet::core::View<F3> shift,
-                         const GhostRange& ghosts, bool doShift) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                         Vi slot, int no, int ng, bool doShift) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackF3", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         F3 v = ghost(g);
@@ -286,10 +275,7 @@ inline void haloUnpackF3(V3 field, peclet::core::View<F3> ghost, peclet::core::V
         field(s, 2) = v.z;
       });
 }
-inline void haloUnpackF4(V4 field, peclet::core::View<F4> ghost, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloUnpackF4(V4 field, peclet::core::View<F4> ghost, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackF4", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -341,11 +327,8 @@ inline void haloPackGather(const BodyState& body, const BodyPred& pred, Vi gid,
 inline void haloUnpackGather(const BodyState& body, const BodyPred& pred, Vi realIndices, Vi gid,
                              Kokkos::View<unsigned char*, CpMem> materialId,
                              Kokkos::View<unsigned char*, CpMem> grounded, Vf orphan,
-                             Vf orphanVPeak, peclet::core::View<MpiGatherPack> ghost,
-                             const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                             Vf orphanVPeak, peclet::core::View<MpiGatherPack> ghost, Vi slot,
+                             int no, int ng) {
   const V3 vel = body.vel;
   const V3 velPred = pred.velPred;
   const V3 angVel = body.angVel;
@@ -400,8 +383,7 @@ inline void haloUnpackGather(const BodyState& body, const BodyPred& pred, Vi rea
 // s = no + slot(g) its canonical SoA slot. ---
 
 // The velocity phase's per-slot state that the halo kernels read and write: the predicted
-// linear / angular velocity, the orphan account B and its peak. The ghosts' baselines of the same
-// four quantities (indexed by topology ghost g) travel in one too.
+// linear / angular velocity, the orphan account B and its peak.
 struct VelocityPhaseViews {
   V3 velPred;
   V3 angVelPred;
@@ -411,10 +393,7 @@ struct VelocityPhaseViews {
 
 // Velocity baselines: base*(g) = the ghost slot's current value.
 inline void haloMarkVelocityBaseline(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
-                                     const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                     Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -437,11 +416,8 @@ inline void haloMarkVelocityBaseline(const VelocityPhaseViews& vel, const Veloci
 // inc(g) = ghost slot - baseline, component-wise; the peak travels only if it rose above its
 // baseline (else 0), so a decayed owner peak is never undone.
 inline void haloPackVelocityIncrement(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
-                                      peclet::core::View<VelocityIncrement> inc,
-                                      const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                      peclet::core::View<VelocityIncrement> inc, Vi slot, int no,
+                                      int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -481,10 +457,7 @@ inline void haloApplyVelocityIncrement(const VelocityPhaseViews& vel,
         orphanPeak(i) = Kokkos::fmax(orphanPeak(i), r.orphanPeak);
       });
 }
-inline void haloMarkPositionBaseline(V3 posPred, V3 baseX, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloMarkPositionBaseline(V3 posPred, V3 baseX, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::markPosBase", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -495,11 +468,8 @@ inline void haloMarkPositionBaseline(V3 posPred, V3 baseX, const GhostRange& gho
 // A position increment is a difference of two values in one image frame, so it needs no periodic
 // shift on its way to the owner.
 inline void haloPackPositionIncrement(V3 posPred, V3 baseX,
-                                      peclet::core::View<PositionIncrement> inc,
-                                      const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                      peclet::core::View<PositionIncrement> inc, Vi slot, int no,
+                                      int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::packPosInc", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -520,10 +490,7 @@ inline void haloApplyPositionIncrement(V3 posPred, peclet::core::View<PositionIn
 }
 // The legacy-friction contact count, column 1 of planeFriction: ghost -> owner sum, then back.
 inline void haloPackGhostColumn(Kokkos::View<float* [2], CpMem> pf,
-                                peclet::core::View<float> ghostVal, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                peclet::core::View<float> ghostVal, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::packGhostCol", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { ghostVal(g) = pf(no + slot(g), 1); });
@@ -541,21 +508,15 @@ inline void haloPackOwnedColumn(Kokkos::View<float* [2], CpMem> pf,
       KOKKOS_LAMBDA(int i) { ownedVal(i) = pf(i, 1); });
 }
 inline void haloUnpackGhostColumn(Kokkos::View<float* [2], CpMem> pf,
-                                  peclet::core::View<float> ghostVal, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                  peclet::core::View<float> ghostVal, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackGhostCol", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { pf(no + slot(g), 1) = ghostVal(g); });
 }
 // The Jacobi count-averaging counts (constraintCounts: per body slot, the contacts this rank
 // solved at it): ghost -> owner sum, then back. Integers, so the sum is exact in any order.
-inline void haloPackGhostCount(Vi counts, peclet::core::View<int> ghostCnt,
-                               const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloPackGhostCount(Vi counts, peclet::core::View<int> ghostCnt, Vi slot, int no,
+                               int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::packGhostCount", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { ghostCnt(g) = counts(no + slot(g)); });
@@ -568,11 +529,8 @@ inline void haloAddPackOwnedCount(Vi counts, peclet::core::View<int> ownedCnt, i
         ownedCnt(i) = counts(i);
       });
 }
-inline void haloUnpackGhostCount(Vi counts, peclet::core::View<int> ghostCnt,
-                                 const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloUnpackGhostCount(Vi counts, peclet::core::View<int> ghostCnt, Vi slot, int no,
+                                 int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackGhostCount", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { counts(no + slot(g)) = ghostCnt(g); });
@@ -609,10 +567,7 @@ inline void haloPackVelocityState(const BodyPred& pred, peclet::core::View<Veloc
       });
 }
 inline void haloUnpackVelocityState(const BodyPred& pred, peclet::core::View<VelocityState> ghost,
-                                    const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                    Vi slot, int no, int ng) {
   const V3 velPred = pred.velPred;
   const V3 angVelPred = pred.angVelPred;
   Kokkos::parallel_for(
@@ -644,10 +599,7 @@ inline void haloPackPositionState(const BodyPred& pred, peclet::core::View<Posit
 }
 // The periodic image shift is added to x exactly as haloUnpackF3 adds it (one float add per axis).
 inline void haloUnpackPositionState(const BodyPred& pred, peclet::core::View<PositionState> ghost,
-                                    peclet::core::View<F3> shift, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                    peclet::core::View<F3> shift, Vi slot, int no, int ng) {
   const V3 posPred = pred.posPred;
   const V4 quatPred = pred.quatPred;
   Kokkos::parallel_for(
@@ -726,10 +678,7 @@ struct VelocityStateBNoRot {
 
 inline void haloPackOpeningIncrement(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
                                      Vi aVel, Vi aPos, peclet::core::View<OpeningIncrement> inc,
-                                     const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                     Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -800,10 +749,7 @@ inline void haloPackOpeningState(const VelocityPhaseViews& vel, Vi kVel, Vi kPos
 }
 template <class S>
 inline void haloUnpackOpeningState(const VelocityPhaseViews& vel, Vi kVel, Vi kPos,
-                                   peclet::core::View<S> ghost, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                   peclet::core::View<S> ghost, Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -852,10 +798,7 @@ inline void haloPackVelocityStateB(const VelocityPhaseViews& vel, peclet::core::
 }
 template <class S>
 inline void haloUnpackVelocityStateB(const VelocityPhaseViews& vel, peclet::core::View<S> ghost,
-                                     const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                     Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -975,13 +918,9 @@ inline constexpr bool kPayloadB =
 // from an active slot that raised it. A slot with a = 0 is never written by the phase; a debug
 // build checks that its increment is zero (a non-zero one would be dropped).
 inline void haloVelocityMPackZero(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
-                                  Vi aVel, peclet::core::View<VelocityIncrement> inc,
-                                  const GhostRange& ghosts,
-                                  peclet::core::View<VelocityIncrement> ownedInc, Vi rows,
-                                  int nRows) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                  Vi aVel, peclet::core::View<VelocityIncrement> inc, Vi slot,
+                                  int no, int ng, peclet::core::View<VelocityIncrement> ownedInc,
+                                  Vi rows, int nRows) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -1109,11 +1048,8 @@ template <class S>
 inline void haloVelocityMUnpack(const VelocityPhaseViews& vel, peclet::core::View<S> ghost,
                                 const VelocityPhaseViews& base, Vi aVel, Vi kVel,
                                 peclet::core::View<VelocityIncrement> inc,
-                                Kokkos::View<float, CpMem> consensus, const GhostRange& ghosts,
+                                Kokkos::View<float, CpMem> consensus, Vi slot, int no, int ng,
                                 bool shares) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
@@ -1177,13 +1113,9 @@ inline void haloRestoreOrphanBalance(Vf orphan, Vf seedO, Vi aVel, Vi kVel, int 
 }
 // 1 (position). inc = a(s) (x - baseline), and the phase's M rows zeroed.
 inline void haloPositionMPackZero(V3 posPred, V3 baseX, Vi aPos,
-                                  peclet::core::View<PositionIncrement> inc,
-                                  const GhostRange& ghosts,
-                                  peclet::core::View<PositionIncrement> ownedInc, Vi rows,
+                                  peclet::core::View<PositionIncrement> inc, Vi slot, int no,
+                                  int ng, peclet::core::View<PositionIncrement> ownedInc, Vi rows,
                                   int nRows) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
   Kokkos::parallel_for(
       "peclet::dem::halo::posMPackZero", Kokkos::RangePolicy<CpExec>(0, ng + nRows),
       KOKKOS_LAMBDA(int j) {
@@ -1254,10 +1186,7 @@ template <class S>
 inline void haloPositionMUnpack(const BodyPred& pred, peclet::core::View<S> ghost,
                                 peclet::core::View<F3> shift, V3 baseX, Vi aPos, Vi kPos,
                                 peclet::core::View<PositionIncrement> inc,
-                                Kokkos::View<float, CpMem> consensus, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                Kokkos::View<float, CpMem> consensus, Vi slot, int no, int ng) {
   const V3 posPred = pred.posPred;
   const V4 quatPred = pred.quatPred;
   Kokkos::parallel_for(
@@ -1289,10 +1218,7 @@ inline void haloPositionMUnpack(const BodyPred& pred, peclet::core::View<S> ghos
       });
 }
 // The g = 0 path's counts-only opening (§13.3): reverse a_pos, owner k_pos, forward k_pos.
-inline void haloPackGhostInt(Vi src, peclet::core::View<int> ghost, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloPackGhostInt(Vi src, peclet::core::View<int> ghost, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::packGhostInt", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { ghost(g) = src(no + slot(g)); });
@@ -1305,10 +1231,7 @@ inline void haloOwnerCountK(Vi a, Vi k, peclet::core::View<int> owned, int no) {
         owned(i) = k(i);
       });
 }
-inline void haloUnpackGhostInt(Vi dst, peclet::core::View<int> ghost, const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+inline void haloUnpackGhostInt(Vi dst, peclet::core::View<int> ghost, Vi slot, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackGhostInt", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) { dst(no + slot(g)) = ghost(g); });
@@ -1327,10 +1250,7 @@ KOKKOS_INLINE_FUNCTION PositionCountsMask operator+(const PositionCountsMask& a,
   return PositionCountsMask{a.mask | b.mask, a.aPos + b.aPos, 0};
 }
 inline void haloPackGhostCountsMask(Vi aVel, Vi aPos, peclet::core::View<PositionCountsMask> ghost,
-                                    const GhostRange& ghosts, unsigned long long bit) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                    Vi slot, unsigned long long bit, int no, int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::packCountsMask", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) {
@@ -1354,11 +1274,8 @@ inline void haloOwnerCountsMask(Vi aVel, Vi aPos, Vi kPos,
       });
 }
 inline void haloUnpackCountsMask(Vi kPos, Kokkos::View<unsigned long long*, CpMem> velMask,
-                                 peclet::core::View<PositionCountsMask> ghost,
-                                 const GhostRange& ghosts) {
-  const Vi slot = ghosts.slot;
-  const int no = ghosts.no;
-  const int ng = ghosts.ng;
+                                 peclet::core::View<PositionCountsMask> ghost, Vi slot, int no,
+                                 int ng) {
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackCountsMask", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) {
@@ -1576,8 +1493,8 @@ class ParticleHalo {
                    P.bodyOrphanVPeak, ownedPack_, no);
     dev_.forward(ownedPack_, ghostPack_);
     haloUnpackGather(P.bodyState(), P.bodyPred(), P.realIndices, P.gid, P.materialId,
-                     P.groundedLevel, P.bodyOrphan, P.bodyOrphanVPeak, ghostPack_,
-                     GhostRange{ghostSlot_, no, ng});
+                     P.groundedLevel, P.bodyOrphan, P.bodyOrphanVPeak, ghostPack_, ghostSlot_, no,
+                     ng);
     return no + ng;
   }
 
@@ -2106,7 +2023,7 @@ class ParticleHalo {
       return;
     haloPackF3(field, ownedF3_, numReal_);
     dev_.forward(ownedF3_, ghostF3_);
-    haloUnpackF3(field, ghostF3_, shiftDev_, ghosts(), /*doShift=*/false);
+    haloUnpackF3(field, ghostF3_, shiftDev_, ghostSlot_, numReal_, numGhost_, /*doShift=*/false);
   }
   // owner slice -> ghost slots with the periodic image shift added (positions).
   void forwardPositions(V3 field) {
@@ -2114,7 +2031,7 @@ class ParticleHalo {
       return;
     haloPackF3(field, ownedF3_, numReal_);
     dev_.forward(ownedF3_, ghostF3_);
-    haloUnpackF3(field, ghostF3_, shiftDev_, ghosts(), /*doShift=*/true);
+    haloUnpackF3(field, ghostF3_, shiftDev_, ghostSlot_, numReal_, numGhost_, /*doShift=*/true);
   }
   // owner slice -> ghost slots, verbatim (quaternions).
   void forward4(V4 field) {
@@ -2122,7 +2039,7 @@ class ParticleHalo {
       return;
     haloPackF4(field, ownedF4_, numReal_);
     dev_.forward(ownedF4_, ghostF4_);
-    haloUnpackF4(field, ghostF4_, ghosts());
+    haloUnpackF4(field, ghostF4_, ghostSlot_, numReal_, numGhost_);
   }
 
   /// The contact-ownership rule over the current topology (see ContactOwnership).
@@ -2160,7 +2077,7 @@ class ParticleHalo {
       return;
     haloMarkVelocityBaseline(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
-        velocityBaselines(), ghosts());
+        velocityBaselines(), ghostSlot_, numReal_, numGhost_);
   }
   /// Deliver every ghost's velocity-phase change since its baseline onto its owner (reverse), then
   /// republish the owners (forward) and re-mark the baselines.
@@ -2178,7 +2095,7 @@ class ParticleHalo {
     }
     haloPackVelocityIncrement(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
-        velocityBaselines(), ghostVelInc_, ghosts());
+        velocityBaselines(), ghostVelInc_, ghostSlot_, numReal_, numGhost_);
     Kokkos::deep_copy(
         Kokkos::subview(ownedVelInc_, std::pair<std::size_t, std::size_t>(0, numReal_)),
         VelocityIncrement{});
@@ -2189,7 +2106,7 @@ class ParticleHalo {
     if (rotation) {  // one fused exchange of (velPred, angVelPred)
       haloPackVelocityState(P.bodyPred(), ownedVelState_, nIface_, iface_);
       dev_.forward(ownedVelState_, ghostVelState_);
-      haloUnpackVelocityState(P.bodyPred(), ghostVelState_, ghosts());
+      haloUnpackVelocityState(P.bodyPred(), ghostVelState_, ghostSlot_, numReal_, numGhost_);
     } else {
       forward(P.velPred);
     }
@@ -2208,14 +2125,15 @@ class ParticleHalo {
     if (rotation) {  // one fused exchange of (posPred + periodic shift, quatPred)
       haloPackPositionState(P.bodyPred(), ownedPosState_, nIface_, iface_);
       dev_.forward(ownedPosState_, ghostPosState_);
-      haloUnpackPositionState(P.bodyPred(), ghostPosState_, shiftDev_, ghosts());
+      haloUnpackPositionState(P.bodyPred(), ghostPosState_, shiftDev_, ghostSlot_, numReal_,
+                              numGhost_);
     } else {
       forwardPositions(P.posPred);
     }
   }
   /// The marking half of publishPositions: the ghost baselines, and under M the owner seeds.
   void markPositionPublished(Particles& P) {
-    haloMarkPositionBaseline(P.posPred, basePos_, ghosts());
+    haloMarkPositionBaseline(P.posPred, basePos_, ghostSlot_, numReal_, numGhost_);
     if (posM_)  // rank-level M (§13.3 step 9): the owners' position seeds
       haloMarkOwnerPositionSeeds(P.posPred, ownerSeedPos_, nPosRows_, posRows_);
   }
@@ -2228,8 +2146,8 @@ class ParticleHalo {
     if (!exchanges())
       return;
     if (posM_) {  // the fused M reconciliation (MPackZero, reverse, MApply, forward, MUnpack)
-      haloPositionMPackZero(P.posPred, basePos_, P.aPos, ghostPosInc_, ghosts(), ownedPosInc_,
-                            posRows_, nPosRows_);
+      haloPositionMPackZero(P.posPred, basePos_, P.aPos, ghostPosInc_, ghostSlot_, numReal_,
+                            numGhost_, ownedPosInc_, posRows_, nPosRows_);
       dev_.reverse(ghostPosInc_, ownedPosInc_);
       if (rotation)
         positionMRound(P, ownedPosState_, ghostPosState_);
@@ -2237,7 +2155,7 @@ class ParticleHalo {
         positionMRound(P, ownedF3_, ghostF3_);
       return;
     }
-    haloPackPositionIncrement(P.posPred, basePos_, ghostPosInc_, ghosts());
+    haloPackPositionIncrement(P.posPred, basePos_, ghostPosInc_, ghostSlot_, numReal_, numGhost_);
     Kokkos::deep_copy(
         Kokkos::subview(ownedPosInc_, std::pair<std::size_t, std::size_t>(0, numReal_)),
         PositionIncrement{});
@@ -2265,7 +2183,7 @@ class ParticleHalo {
     const int no = numReal_, ng = numGhost_;
     haloPackOpeningIncrement(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
-        velocityBaselines(), P.aVel, P.aPos, ghostOpenInc_, GhostRange{ghostSlot_, no, ng});
+        velocityBaselines(), P.aVel, P.aPos, ghostOpenInc_, ghostSlot_, no, ng);
     Kokkos::deep_copy(Kokkos::subview(ownedOpenInc_, std::pair<std::size_t, std::size_t>(0, no)),
                       OpeningIncrement{});
     dev_.reverse(ghostOpenInc_, ownedOpenInc_);
@@ -2278,7 +2196,7 @@ class ParticleHalo {
       dev_.forward(ownedOpenState_, ghostOpenState_);
       haloUnpackOpeningState(
           VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, P.kVel,
-          P.kPos, ghostOpenState_, GhostRange{ghostSlot_, no, ng});
+          P.kPos, ghostOpenState_, ghostSlot_, no, ng);
     } else {
       haloPackOpeningState(
           VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, P.kVel,
@@ -2286,7 +2204,7 @@ class ParticleHalo {
       dev_.forward(ownedOpenStateNR_, ghostOpenStateNR_);
       haloUnpackOpeningState(
           VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, P.kVel,
-          P.kPos, ghostOpenStateNR_, GhostRange{ghostSlot_, no, ng});
+          P.kPos, ghostOpenStateNR_, ghostSlot_, no, ng);
     }
     buildMRows(P.kVel, velRows_, nVelRows_);
     buildMRows(P.kPos, posRows_, nPosRows_);
@@ -2307,23 +2225,23 @@ class ParticleHalo {
     const int no = numReal_, ng = numGhost_;
     if (velocityMask) {
       const unsigned long long bit = 1ull << rankColor_;
-      haloPackGhostCountsMask(P.aVel, P.aPos, ghostCM_, GhostRange{ghostSlot_, no, ng}, bit);
+      haloPackGhostCountsMask(P.aVel, P.aPos, ghostCM_, ghostSlot_, bit, no, ng);
       Kokkos::deep_copy(Kokkos::subview(ownedCM_, std::pair<std::size_t, std::size_t>(0, no)),
                         PositionCountsMask{0ull, 0, 0});
       dev_.reverse(ghostCM_, ownedCM_);
       haloOwnerCountsMask(P.aVel, P.aPos, P.kPos, P.velMask, ownedCM_, bit, no);
       dev_.forward(ownedCM_, ghostCM_);
-      haloUnpackCountsMask(P.kPos, P.velMask, ghostCM_, GhostRange{ghostSlot_, no, ng});
+      haloUnpackCountsMask(P.kPos, P.velMask, ghostCM_, ghostSlot_, no, ng);
       buildMRows(P.kPos, posRows_, nPosRows_);
       posM_ = true;
       return;
     }
-    haloPackGhostInt(P.aPos, ghostCnt_, GhostRange{ghostSlot_, no, ng});
+    haloPackGhostInt(P.aPos, ghostCnt_, ghostSlot_, no, ng);
     Kokkos::deep_copy(Kokkos::subview(ownedCnt_, std::pair<std::size_t, std::size_t>(0, no)), 0);
     dev_.reverse(ghostCnt_, ownedCnt_);
     haloOwnerCountK(P.aPos, P.kPos, ownedCnt_, no);
     dev_.forward(ownedCnt_, ghostCnt_);
-    haloUnpackGhostInt(P.kPos, ghostCnt_, GhostRange{ghostSlot_, no, ng});
+    haloUnpackGhostInt(P.kPos, ghostCnt_, ghostSlot_, no, ng);
     buildMRows(P.kPos, posRows_, nPosRows_);
     posM_ = true;
   }
@@ -2489,7 +2407,8 @@ class ParticleHalo {
   void syncVelocitiesM(Particles& P, bool rotation) {
     haloVelocityMPackZero(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
-        velocityBaselines(), P.aVel, ghostVelInc_, ghosts(), ownedVelInc_, velRows_, nVelRows_);
+        velocityBaselines(), P.aVel, ghostVelInc_, ghostSlot_, numReal_, numGhost_, ownedVelInc_,
+        velRows_, nVelRows_);
     dev_.reverse(ghostVelInc_, ownedVelInc_);
     if (orphanShares_) {
       if (rotation)
@@ -2512,7 +2431,8 @@ class ParticleHalo {
     dev_.forward(owned, ghost);
     haloVelocityMUnpack(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, ghost,
-        velocityBaselines(), P.aVel, P.kVel, ghostVelInc_, P.maxConsensus, ghosts(), orphanShares_);
+        velocityBaselines(), P.aVel, P.kVel, ghostVelInc_, P.maxConsensus, ghostSlot_, numReal_,
+        numGhost_, orphanShares_);
   }
   /// MApply, forward, MUnpack of one position reconciliation, payload S.
   template <class S>
@@ -2521,7 +2441,7 @@ class ParticleHalo {
                        posRows_, nPosRows_, ifaceMark_, owned);
     dev_.forward(owned, ghost);
     haloPositionMUnpack(P.bodyPred(), ghost, shiftDev_, basePos_, P.aPos, P.kPos, ghostPosInc_,
-                        P.maxConsensus, ghosts());
+                        P.maxConsensus, ghostSlot_, numReal_, numGhost_);
   }
 
  public:
@@ -2531,14 +2451,14 @@ class ParticleHalo {
   void syncFrictionCounts(Particles& P) {
     if (!exchanges())
       return;
-    haloPackGhostColumn(P.planeFriction, ghostVal_, ghosts());
+    haloPackGhostColumn(P.planeFriction, ghostVal_, ghostSlot_, numReal_, numGhost_);
     Kokkos::deep_copy(Kokkos::subview(ownedVal_, std::pair<std::size_t, std::size_t>(0, numReal_)),
                       0.0f);
     dev_.reverse(ghostVal_, ownedVal_);
     haloAddOwnedColumn(P.planeFriction, ownedVal_, numReal_);
     haloPackOwnedColumn(P.planeFriction, ownedVal_, numReal_);
     dev_.forward(ownedVal_, ghostVal_);
-    haloUnpackGhostColumn(P.planeFriction, ghostVal_, ghosts());
+    haloUnpackGhostColumn(P.planeFriction, ghostVal_, ghostSlot_, numReal_, numGhost_);
   }
   /// Jacobi counts (constraintCounts; the mass-split velocityUseGS=false solves, §3.1): each rank
   /// counted the contacts it owns at both endpoints, ghost
@@ -2548,13 +2468,13 @@ class ParticleHalo {
   void syncContactCounts(Particles& P) {
     if (!exchanges())
       return;
-    haloPackGhostCount(P.constraintCounts, ghostCnt_, ghosts());
+    haloPackGhostCount(P.constraintCounts, ghostCnt_, ghostSlot_, numReal_, numGhost_);
     Kokkos::deep_copy(Kokkos::subview(ownedCnt_, std::pair<std::size_t, std::size_t>(0, numReal_)),
                       0);
     dev_.reverse(ghostCnt_, ownedCnt_);
     haloAddPackOwnedCount(P.constraintCounts, ownedCnt_, numReal_);
     dev_.forward(ownedCnt_, ghostCnt_);
-    haloUnpackGhostCount(P.constraintCounts, ghostCnt_, ghosts());
+    haloUnpackGhostCount(P.constraintCounts, ghostCnt_, ghostSlot_, numReal_, numGhost_);
   }
 
   void selfMapReals(Vi realIndices, int no) {
@@ -2712,8 +2632,6 @@ class ParticleHalo {
 
  private:
   // The ghosts' velocity-phase baselines (topology ghost order), as one VelocityPhaseViews.
-  // This rank's ghost slots (GhostRange: ghostSlot_ over [numReal_, numReal_ + numGhost_)).
-  GhostRange ghosts() const { return {ghostSlot_, numReal_, numGhost_}; }
   VelocityPhaseViews velocityBaselines() const {
     return {baseVel_, baseAngVel_, baseOrphan_, baseOrphanPeak_};
   }
