@@ -1555,13 +1555,10 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
           gidSorted = gs;
           slotSorted = ss;
         }
-        scatterOrphanBanks(Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-                           Kokkos::View<const float*, CpMem>(P.prevRestBank),
-                           Kokkos::View<const float*, CpMem>(P.prevRestVPeak),
-                           Kokkos::View<const unsigned char*, CpMem>(P.prevMatched),
-                           P.prevPairCount, Kokkos::View<const float*, CpMem>(P.invMass),
-                           P.bodyOrphan, P.bodyOrphanVPeak, gidSorted, slotSorted,
-                           Hooks::distributed ? P.numReal : -1);
+        scatterOrphanBanks(
+            P.prevPairLedger(), Kokkos::View<const unsigned char*, CpMem>(P.prevMatched),
+            P.prevPairCount, Kokkos::View<const float*, CpMem>(P.invMass), P.bodyOrphan,
+            P.bodyOrphanVPeak, gidSorted, slotSorted, Hooks::distributed ? P.numReal : -1);
       }
     }
     markPersistentManifolds(P.manifolds, nm, P.realIndices, keyIdx, P.prevPairKeys, P.prevPairCount,
