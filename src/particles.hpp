@@ -105,6 +105,11 @@ struct Particles {
   // frame is an internal detail of the principal-axis inertia representation.
   V3 extTorque;
 
+  BodyState bodyState() const {
+    return {pos, vel, quat, angVel, invMass, invInertia, scale, shapeId};
+  }
+  BodyPred bodyPred() const { return {posPred, velPred, quatPred, angVelPred}; }
+
   // --- collision/contact/manifold buffers ---
   Kokkos::View<int* [2], CpMem> pairs;        // broadphase candidates (maxPairs)
   Kokkos::View<ContactC*, CpMem> contacts;    // narrowphase output (maxContacts)

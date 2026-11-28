@@ -286,11 +286,20 @@ inline void haloUnpackF4(V4 field, peclet::core::View<F4> ghost, Vi slot, int no
       });
 }
 
-inline void haloPackGather(V3 vel, V3 velPred, V3 angVel, V3 angVelPred, V3 invInertia, V4 quat,
-                           V4 quatPred, Vf scale, Vf invMass, Vi shapeId, Vi gid,
+inline void haloPackGather(const BodyState& body, const BodyPred& pred, Vi gid,
                            Kokkos::View<unsigned char*, CpMem> materialId,
                            Kokkos::View<unsigned char*, CpMem> grounded, Vf orphan, Vf orphanVPeak,
                            peclet::core::View<MpiGatherPack> owned, int n) {
+  const V3 vel = body.vel;
+  const V3 velPred = pred.velPred;
+  const V3 angVel = body.angVel;
+  const V3 angVelPred = pred.angVelPred;
+  const V3 invInertia = body.invInertia;
+  const V4 quat = body.quat;
+  const V4 quatPred = pred.quatPred;
+  const Vf scale = body.scale;
+  const Vf invMass = body.invMass;
+  const Vi shapeId = body.shapeId;
   Kokkos::parallel_for(
       "peclet::dem::halo::packGather", Kokkos::RangePolicy<CpExec>(0, n), KOKKOS_LAMBDA(int i) {
         MpiGatherPack g;
@@ -315,12 +324,21 @@ inline void haloPackGather(V3 vel, V3 velPred, V3 angVel, V3 angVelPred, V3 invI
 // Unpack the gathered owner state into the ghost slots [no, no+ng) (ghost g -> slot no+slot(g), as
 // in haloUnpackF3) and self-map realIndices (the owner is remote: velocity/position changes
 // landing on the ghost slot are delivered to it by the next reconciliation's reverse).
-inline void haloUnpackGather(V3 vel, V3 velPred, V3 angVel, V3 angVelPred, V3 invInertia, V4 quat,
-                             V4 quatPred, Vf scale, Vf invMass, Vi shapeId, Vi realIndices, Vi gid,
+inline void haloUnpackGather(const BodyState& body, const BodyPred& pred, Vi realIndices, Vi gid,
                              Kokkos::View<unsigned char*, CpMem> materialId,
                              Kokkos::View<unsigned char*, CpMem> grounded, Vf orphan,
                              Vf orphanVPeak, peclet::core::View<MpiGatherPack> ghost, Vi slot,
                              int no, int ng) {
+  const V3 vel = body.vel;
+  const V3 velPred = pred.velPred;
+  const V3 angVel = body.angVel;
+  const V3 angVelPred = pred.angVelPred;
+  const V3 invInertia = body.invInertia;
+  const V4 quat = body.quat;
+  const V4 quatPred = pred.quatPred;
+  const Vf scale = body.scale;
+  const Vf invMass = body.invMass;
+  const Vi shapeId = body.shapeId;
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackGather", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const MpiGatherPack p = ghost(g);
@@ -524,8 +542,10 @@ struct PositionState {
 // Owner-side packs for a forward take an optional row list (`rows`, n = its length): the forward
 // reads the owned array only at the send and self-image rows (the interface), so packing those
 // rows alone is the same exchange. Empty `rows`: rows [0, n).
-inline void haloPackVelocityState(V3 velPred, V3 angVelPred,
-                                  peclet::core::View<VelocityState> owned, int n, Vi rows = {}) {
+inline void haloPackVelocityState(const BodyPred& pred, peclet::core::View<VelocityState> owned,
+                                  int n, Vi rows = {}) {
+  const V3 velPred = pred.velPred;
+  const V3 angVelPred = pred.angVelPred;
   const bool list = rows.extent(0) > 0;
   Kokkos::parallel_for(
       "peclet::dem::halo::packVelState", Kokkos::RangePolicy<CpExec>(0, n), KOKKOS_LAMBDA(int j) {
@@ -538,9 +558,10 @@ inline void haloPackVelocityState(V3 velPred, V3 angVelPred,
         owned(i) = r;
       });
 }
-inline void haloUnpackVelocityState(V3 velPred, V3 angVelPred,
-                                    peclet::core::View<VelocityState> ghost, Vi slot, int no,
-                                    int ng) {
+inline void haloUnpackVelocityState(const BodyPred& pred, peclet::core::View<VelocityState> ghost,
+                                    Vi slot, int no, int ng) {
+  const V3 velPred = pred.velPred;
+  const V3 angVelPred = pred.angVelPred;
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackVelState", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) {
@@ -552,8 +573,10 @@ inline void haloUnpackVelocityState(V3 velPred, V3 angVelPred,
         }
       });
 }
-inline void haloPackPositionState(V3 posPred, V4 quatPred, peclet::core::View<PositionState> owned,
+inline void haloPackPositionState(const BodyPred& pred, peclet::core::View<PositionState> owned,
                                   int n, Vi rows = {}) {
+  const V3 posPred = pred.posPred;
+  const V4 quatPred = pred.quatPred;
   const bool list = rows.extent(0) > 0;
   Kokkos::parallel_for(
       "peclet::dem::halo::packPosState", Kokkos::RangePolicy<CpExec>(0, n), KOKKOS_LAMBDA(int j) {
@@ -567,9 +590,10 @@ inline void haloPackPositionState(V3 posPred, V4 quatPred, peclet::core::View<Po
       });
 }
 // The periodic image shift is added to x exactly as haloUnpackF3 adds it (one float add per axis).
-inline void haloUnpackPositionState(V3 posPred, V4 quatPred,
-                                    peclet::core::View<PositionState> ghost,
+inline void haloUnpackPositionState(const BodyPred& pred, peclet::core::View<PositionState> ghost,
                                     peclet::core::View<F3> shift, Vi slot, int no, int ng) {
+  const V3 posPred = pred.posPred;
+  const V4 quatPred = pred.quatPred;
   Kokkos::parallel_for(
       "peclet::dem::halo::unpackPosState", Kokkos::RangePolicy<CpExec>(0, ng),
       KOKKOS_LAMBDA(int g) {
@@ -1097,11 +1121,13 @@ inline void haloPositionMPackZero(V3 posPred, V3 baseX, Vi aPos,
 }
 // 2 (position). The apply (raw add for k <= 1), the payload of an interface row, the seed.
 template <class S>
-inline void haloPositionMApply(V3 posPred, V4 quatPred, V3 seedX, Vi aPos, Vi kPos,
+inline void haloPositionMApply(const BodyPred& pred, V3 seedX, Vi aPos, Vi kPos,
                                peclet::core::View<PositionIncrement> ownedInc,
                                Kokkos::View<float, CpMem> consensus, Vi rows, int nRows,
                                Kokkos::View<const unsigned char*, CpMem> iface,
                                peclet::core::View<S> out) {
+  const V3 posPred = pred.posPred;
+  const V4 quatPred = pred.quatPred;
   Kokkos::parallel_for(
       "peclet::dem::halo::posMApply", Kokkos::RangePolicy<CpExec>(0, nRows), KOKKOS_LAMBDA(int j) {
         const V4& qv = quatPred;  // captured outside the constexpr-if (nvcc)
@@ -1139,10 +1165,12 @@ inline void haloPositionMApply(V3 posPred, V4 quatPred, V3 seedX, Vi aPos, Vi kP
 // 3 (position). The ghost copies: the payload (+ the periodic image shift), the consensus
 // correction, the baseline.
 template <class S>
-inline void haloPositionMUnpack(V3 posPred, V4 quatPred, peclet::core::View<S> ghost,
+inline void haloPositionMUnpack(const BodyPred& pred, peclet::core::View<S> ghost,
                                 peclet::core::View<F3> shift, V3 baseX, Vi aPos, Vi kPos,
                                 peclet::core::View<PositionIncrement> inc,
                                 Kokkos::View<float, CpMem> consensus, Vi slot, int no, int ng) {
+  const V3 posPred = pred.posPred;
+  const V4 quatPred = pred.quatPred;
   Kokkos::parallel_for(
       "peclet::dem::halo::posMUnpack", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const V4& qv = quatPred;  // captured outside the constexpr-if (nvcc)
@@ -1443,12 +1471,10 @@ class ParticleHalo {
 
     // (3) all other state packed into one record -> single exchange -> ghost slots + self-mapped
     // idx.
-    haloPackGather(P.vel, P.velPred, P.angVel, P.angVelPred, P.invInertia, P.quat, P.quatPred,
-                   P.scale, P.invMass, P.shapeId, P.gid, P.materialId, P.groundedLevel,
-                   P.bodyOrphan, P.bodyOrphanVPeak, ownedPack_, no);
+    haloPackGather(P.bodyState(), P.bodyPred(), P.gid, P.materialId, P.groundedLevel, P.bodyOrphan,
+                   P.bodyOrphanVPeak, ownedPack_, no);
     dev_.forward(ownedPack_, ghostPack_);
-    haloUnpackGather(P.vel, P.velPred, P.angVel, P.angVelPred, P.invInertia, P.quat, P.quatPred,
-                     P.scale, P.invMass, P.shapeId, P.realIndices, P.gid, P.materialId,
+    haloUnpackGather(P.bodyState(), P.bodyPred(), P.realIndices, P.gid, P.materialId,
                      P.groundedLevel, P.bodyOrphan, P.bodyOrphanVPeak, ghostPack_, ghostSlot_, no,
                      ng);
     return no + ng;
@@ -2060,10 +2086,9 @@ class ParticleHalo {
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, ownedVelInc_,
         numReal_);
     if (rotation) {  // one fused exchange of (velPred, angVelPred)
-      haloPackVelocityState(P.velPred, P.angVelPred, ownedVelState_, nIface_, iface_);
+      haloPackVelocityState(P.bodyPred(), ownedVelState_, nIface_, iface_);
       dev_.forward(ownedVelState_, ghostVelState_);
-      haloUnpackVelocityState(P.velPred, P.angVelPred, ghostVelState_, ghostSlot_, numReal_,
-                              numGhost_);
+      haloUnpackVelocityState(P.bodyPred(), ghostVelState_, ghostSlot_, numReal_, numGhost_);
     } else {
       forward(P.velPred);
     }
@@ -2080,10 +2105,10 @@ class ParticleHalo {
   /// The forward half of publishPositions (no baselines touched).
   void forwardPositionState(Particles& P, bool rotation) {
     if (rotation) {  // one fused exchange of (posPred + periodic shift, quatPred)
-      haloPackPositionState(P.posPred, P.quatPred, ownedPosState_, nIface_, iface_);
+      haloPackPositionState(P.bodyPred(), ownedPosState_, nIface_, iface_);
       dev_.forward(ownedPosState_, ghostPosState_);
-      haloUnpackPositionState(P.posPred, P.quatPred, ghostPosState_, shiftDev_, ghostSlot_,
-                              numReal_, numGhost_);
+      haloUnpackPositionState(P.bodyPred(), ghostPosState_, shiftDev_, ghostSlot_, numReal_,
+                              numGhost_);
     } else {
       forwardPositions(P.posPred);
     }
@@ -2395,11 +2420,11 @@ class ParticleHalo {
   /// MApply, forward, MUnpack of one position reconciliation, payload S.
   template <class S>
   void positionMRound(Particles& P, peclet::core::View<S> owned, peclet::core::View<S> ghost) {
-    haloPositionMApply(P.posPred, P.quatPred, ownerSeedPos_, P.aPos, P.kPos, ownedPosInc_,
-                       P.maxConsensus, posRows_, nPosRows_, ifaceMark_, owned);
+    haloPositionMApply(P.bodyPred(), ownerSeedPos_, P.aPos, P.kPos, ownedPosInc_, P.maxConsensus,
+                       posRows_, nPosRows_, ifaceMark_, owned);
     dev_.forward(owned, ghost);
-    haloPositionMUnpack(P.posPred, P.quatPred, ghost, shiftDev_, basePos_, P.aPos, P.kPos,
-                        ghostPosInc_, P.maxConsensus, ghostSlot_, numReal_, numGhost_);
+    haloPositionMUnpack(P.bodyPred(), ghost, shiftDev_, basePos_, P.aPos, P.kPos, ghostPosInc_,
+                        P.maxConsensus, ghostSlot_, numReal_, numGhost_);
   }
 
  public:

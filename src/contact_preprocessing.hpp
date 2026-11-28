@@ -29,6 +29,30 @@ namespace peclet::dem {
 using CpExec = Kokkos::DefaultExecutionSpace;
 using CpMem = CpExec::memory_space;
 
+// Launcher parameter bundles (playbook launch-params-struct): Views held BY VALUE (trivially
+// copyable), named as the Particles fields they alias. A launcher unpacks the members it uses into
+// by-value locals before its kernel, so the kernel captures exactly what it captured before.
+
+/// A body's state, one row per particle slot (Particles::bodyState()).
+struct BodyState {
+  Kokkos::View<float* [3], CpMem> pos;
+  Kokkos::View<float* [3], CpMem> vel;
+  Kokkos::View<float* [4], CpMem> quat;
+  Kokkos::View<float* [3], CpMem> angVel;
+  Kokkos::View<float*, CpMem> invMass;
+  Kokkos::View<float* [3], CpMem> invInertia;
+  Kokkos::View<float*, CpMem> scale;
+  Kokkos::View<int*, CpMem> shapeId;
+};
+
+/// The substep's predicted body state (Particles::bodyPred()).
+struct BodyPred {
+  Kokkos::View<float* [3], CpMem> posPred;
+  Kokkos::View<float* [3], CpMem> velPred;
+  Kokkos::View<float* [4], CpMem> quatPred;
+  Kokkos::View<float* [3], CpMem> angVelPred;
+};
+
 /// Portable mirror of ParticleSystem.cuh ContactConstraint (the fields this reduction touches).
 struct ContactC {
   int bodyA;
