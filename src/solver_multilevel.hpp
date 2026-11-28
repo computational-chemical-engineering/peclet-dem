@@ -98,6 +98,16 @@ struct MlBodyViews {
   Kokkos::View<const float* [3], CpMem> invIc;
 };
 
+/// The manifold side of a coarse sweep: the manifolds, their real-body map, the shared impulse
+/// accumulator, the approach bound it raises, and the restitution reference (empty: none).
+struct MlManifoldViews {
+  Kokkos::View<const ManifoldC*, CpMem> manifolds;
+  Kokkos::View<const int*, CpMem> realIdx;
+  Kokkos::View<float*, CpMem> lambdaAcc;
+  Kokkos::View<float, CpMem> maxApproach;
+  Kokkos::View<const float*, CpMem> restRel = {};
+};
+
 namespace mldetail {
 /// Effective mass with fixed bodies (invMass == 0) mapped to a huge-but-finite mass so the
 /// momentum-weighted restriction stays finite and the group's inverse mass underflows to ~0.
@@ -869,20 +879,16 @@ struct MlCoarseSweep {
 
 /// The coarse sweep over the multilevel scratch + the body views (the rigid views stay empty
 /// when the lazy pools are).
-inline MlCoarseSweep makeMlCoarseSweep(Kokkos::View<const ManifoldC*, CpMem> manifolds,
-                                       Kokkos::View<const int*, CpMem> realIdx, const MlScratch& S,
-                                       Kokkos::View<float*, CpMem> lambdaAcc,
-                                       Kokkos::View<float, CpMem> maxApproach,
-                                       Kokkos::View<const float*, CpMem> restRel,
+inline MlCoarseSweep makeMlCoarseSweep(const MlManifoldViews& mv, const MlScratch& S,
                                        const MlBodyViews& body) {
-  return MlCoarseSweep{manifolds,
-                       realIdx,
+  return MlCoarseSweep{mv.manifolds,
+                       mv.realIdx,
                        Kokkos::View<const int*, CpMem>(S.grp),
                        S.velG,
                        Kokkos::View<const float*, CpMem>(S.invMassG),
-                       lambdaAcc,
-                       maxApproach,
-                       restRel,
+                       mv.lambdaAcc,
+                       mv.maxApproach,
+                       mv.restRel,
                        body,
                        Kokkos::View<const float* [3], CpMem>(S.originG),
                        Kokkos::View<const float* [3], CpMem>(S.comOffG),
@@ -1029,20 +1035,19 @@ __global__ void demFusedMlLoopK(
 /// Launch the whole multilevel stabilization loop as one kernel (see demFusedMlLoopK). The
 /// final QS residual stays in maxApproachQS for the host's post-loop read. Returns false when
 /// the fused path cannot run — the caller keeps its host-side iteration loop.
-inline bool demLaunchFusedMlLoop(
-    CpExec& space, const PGSManifoldSweep& fine, Kokkos::View<const int*, CpMem> vPerm,
-    const FusedSweepCtx& velCtx, int vCols, Kokkos::View<const ManifoldC*, CpMem> manifolds,
-    Kokkos::View<const int*, CpMem> realIdx, Kokkos::View<const float*, CpMem> invMass,
-    Kokkos::View<float* [3], CpMem> velPred, Kokkos::View<float*, CpMem> lambdaAcc,
-    Kokkos::View<float, CpMem> maxApproachQS, Kokkos::View<const float*, CpMem> restRel,
-    MlScratch& S, Kokkos::View<const int*, CpMem> bkPerm, const MlFusedCtx& ml, int maxIters,
-    float tol, const MlBodyViews& body) {
+inline bool demLaunchFusedMlLoop(CpExec& space, const PGSManifoldSweep& fine,
+                                 Kokkos::View<const int*, CpMem> vPerm, const FusedSweepCtx& velCtx,
+                                 int vCols, const MlManifoldViews& mv,
+                                 Kokkos::View<const float*, CpMem> invMass,
+                                 Kokkos::View<float* [3], CpMem> velPred, MlScratch& S,
+                                 Kokkos::View<const int*, CpMem> bkPerm, const MlFusedCtx& ml,
+                                 int maxIters, float tol, const MlBodyViews& body) {
+  const Kokkos::View<float, CpMem> maxApproachQS = mv.maxApproach;
   const int maxGrid =
       std::min(demFusedMaxGrid(demFusedMlLoopK), (static_cast<int>(ml.bar.extent(0)) - 1) / 8);
   if (maxGrid <= 0 || vCols <= 0 || velCtx.maxBucket <= 0 || ml.maxWork <= 0)
     return false;
-  const MlCoarseSweep f =
-      makeMlCoarseSweep(manifolds, realIdx, S, lambdaAcc, maxApproachQS, restRel, body);
+  const MlCoarseSweep f = makeMlCoarseSweep(mv, S, body);
   const int work = std::max(velCtx.maxBucket, ml.maxWork);
   const int want = (work + kFusedBlock - 1) / kFusedBlock;
   const int grid = want < maxGrid ? want : maxGrid;
@@ -1111,19 +1116,18 @@ inline MlFusedCtx demMakeMlFusedCtx(CpExec& space, const ContactHierarchy& H,
   return ctx;
 }
 
-inline void multilevelCoarseCycle(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const int*, CpMem> realIdx, Kokkos::View<const float*, CpMem> invMass,
-    Kokkos::View<float* [3], CpMem> velPred, Kokkos::View<float*, CpMem> lambdaAcc,
-    Kokkos::View<float, CpMem> maxApproach, int numReal, const ContactHierarchy& H, MlScratch& S,
-    int coarseSweeps, const MlBodyViews& body, Kokkos::View<const float*, CpMem> restRel = {},
-    const std::vector<std::vector<int>>* bkOffs = nullptr,
-    Kokkos::View<const int*, CpMem> bkPerm = {}, const MlFusedCtx* fused = nullptr) {
+inline void multilevelCoarseCycle(const MlManifoldViews& mv, int numManifolds,
+                                  Kokkos::View<const float*, CpMem> invMass,
+                                  Kokkos::View<float* [3], CpMem> velPred, int numReal,
+                                  const ContactHierarchy& H, MlScratch& S, int coarseSweeps,
+                                  const MlBodyViews& body,
+                                  const std::vector<std::vector<int>>* bkOffs = nullptr,
+                                  Kokkos::View<const int*, CpMem> bkPerm = {},
+                                  const MlFusedCtx* fused = nullptr) {
   CpExec space;
   // coarse colored PGS sweeps: e = 0, shared lambda accumulator (the per-manifold body is
   // MlCoarseSweep::solveOne — shared verbatim with the fused kernel)
-  const MlCoarseSweep fSweep =
-      makeMlCoarseSweep(manifolds, realIdx, S, lambdaAcc, maxApproach, restRel, body);
+  const MlCoarseSweep fSweep = makeMlCoarseSweep(mv, S, body);
 #ifdef KOKKOS_ENABLE_CUDA
   if (fused && fused->maxWork > 0) {
     const int maxGrid = std::min(demFusedMaxGrid(demFusedCoarseCycleK),

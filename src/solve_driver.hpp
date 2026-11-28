@@ -1149,9 +1149,10 @@ inline bool launchFusedMultilevelLoop(Particles& P, int nm, CpExec& space,
             P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse),
             ctx.poissonViews);
         mlLoopDone = demLaunchFusedMlLoop(
-            space, fStab, velPermC, *velFusedP, numColors, P.manifolds, P.realIndices,
-            Kokkos::View<const float*, CpMem>(P.invMass), P.velPred, P.lambdaAcc, P.maxApproachQS,
-            Kokkos::View<const float*, CpMem>(relV), S,
+            space, fStab, velPermC, *velFusedP, numColors,
+            MlManifoldViews{P.manifolds, P.realIndices, P.lambdaAcc, P.maxApproachQS,
+                            Kokkos::View<const float*, CpMem>(relV)},
+            Kokkos::View<const float*, CpMem>(P.invMass), P.velPred, S,
             Kokkos::View<const int*, CpMem>(P.mlBucketPerm), *mlFusedP, 2 * P.velocityIterations,
             stopsOn ? vRestS : fusedOff, mlBody);
       } else if (H.numLevels == 0) {
@@ -1266,10 +1267,12 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
                      nm, velSched);
     foldVelocityCopies(space, P, ctx);
     if (H.numLevels > 0) {
-      multilevelCoarseCycle(P.manifolds, nm, P.realIndices, invMassCoarse, P.velPred, P.lambdaAcc,
-                            P.maxApproachQS, nBodies, H, S,
-                            /*coarseSweeps*/ 2, mlBody, Kokkos::View<const float*, CpMem>(relV),
-                            &mlOffs, Kokkos::View<const int*, CpMem>(P.mlBucketPerm), mlFusedP);
+      multilevelCoarseCycle(
+          MlManifoldViews{P.manifolds, P.realIndices, P.lambdaAcc, P.maxApproachQS,
+                          Kokkos::View<const float*, CpMem>(relV)},
+          nm, invMassCoarse, P.velPred, nBodies, H, S,
+          /*coarseSweeps*/ 2, mlBody, &mlOffs, Kokkos::View<const int*, CpMem>(P.mlBucketPerm),
+          mlFusedP);
       if (velCopiesOn)
         reseedCopies(space, vcs, P.velPred, P.angVelPred);
     }
