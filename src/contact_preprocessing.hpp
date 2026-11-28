@@ -71,6 +71,16 @@ struct CarriedColors {
   int count = 0;
 };
 
+/// Island-sleeping state per real body: asleep flag, low-motion counter, moving-wall flag, and this
+/// and the previous substep's live contact counts (Particles::sleepState()).
+struct SleepState {
+  Kokkos::View<unsigned char*, CpMem> asleep;
+  Kokkos::View<unsigned char*, CpMem> sleepCounter;
+  Kokkos::View<unsigned char*, CpMem> sleepMovingWall;
+  Kokkos::View<int*, CpMem> sleepCurCount;
+  Kokkos::View<int*, CpMem> sleepPrevCount;
+};
+
 /// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
 /// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
 /// key-sorted copy (Particles::prevPairLedger()).

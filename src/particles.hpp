@@ -113,6 +113,9 @@ struct Particles {
     return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
   }
   PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
+  SleepState sleepState() const {
+    return {asleep, sleepCounter, sleepMovingWall, sleepCurCount, sleepPrevCount};
+  }
   CarriedColors prevContactColors() const {
     return {prevContactKeys, prevContactColor, posPrevContactCount};
   }
