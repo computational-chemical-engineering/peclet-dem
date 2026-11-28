@@ -592,8 +592,7 @@ inline void runOverlapProjection(Particles& P, int nc, const Hooks& hooks, CpExe
       hooks.syncContactCounts(P);
       solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap, {}, 0,
                     /*massSplit=*/true);
-      applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel, P.constraintCounts,
-                   /*averaged=*/false);
+      applyUpdates(P.numParticles, P.bodyPred(), P.bodyDelta(), /*averaged=*/false);
     }
     if constexpr (Hooks::distributed) {
       if (hooks.syncPoint(it))

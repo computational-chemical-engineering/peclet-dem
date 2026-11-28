@@ -177,9 +177,13 @@ inline void computeContactCounts(Kokkos::View<const ContactC*, CpMem> contacts, 
 /// Jacobi count-averaged apply of position/velocity deltas, then clear deltas + counts.
 /// averaged = false (the mass-split 'jacobi' diagnostic, docs/contact_solve_framework.md §3.1):
 /// the deltas are already true-mass corrections against copies of mass m / count, so the apply is
-/// a plain add (factor 1).
-inline void applyUpdates(int n, V3 posPred, V3 velPred, V3 deltaPos, V3 deltaVel,
-                         Vi constraintCounts, bool averaged = true) {
+/// a plain add (factor 1). Updates `pred` (posPred, velPred) from `delta` (deltaPos, deltaVel,
+/// constraintCounts).
+inline void applyUpdates(int n, const BodyPred& pred, const BodyDelta& delta,
+                         bool averaged = true) {
+  const V3 posPred = pred.posPred, velPred = pred.velPred;
+  const V3 deltaPos = delta.deltaPos, deltaVel = delta.deltaVel;
+  const Vi constraintCounts = delta.constraintCounts;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::apply_updates", Kokkos::RangePolicy<CpExec>(space, 0, n), KOKKOS_LAMBDA(int i) {
