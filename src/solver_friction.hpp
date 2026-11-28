@@ -162,13 +162,21 @@ inline void countFrictionContacts(Kokkos::View<const ContactC*, CpMem> contacts,
 /// world torque directly broke angular momentum by up to 32 % of the applied torque on one
 /// ring-ring impulse. Isotropic inverse inertia (spheres) has no principal frame: its branch keeps
 /// the component-wise arithmetic verbatim, so sphere runs are byte-identical.
-inline void solveContactFriction(
-    Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> invInertia,
-    Kokkos::View<const float* [4], CpMem> quat, Kokkos::View<const float* [3], CpMem> velPred,
-    Kokkos::View<const float* [3], CpMem> angVelPred, Kokkos::View<const int*, CpMem> realIdx,
-    FrManifoldCounts planeFriction, float frictionDynamic, Kokkos::View<float* [3], CpMem> deltaVel,
-    Kokkos::View<float* [3], CpMem> deltaAngVel) {
+///
+/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred); clears and fills
+/// `delta` (deltaVel, deltaAngVel).
+inline void solveContactFriction(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                                 const BodyState& bodies, const BodyPred& pred,
+                                 Kokkos::View<const int*, CpMem> realIdx,
+                                 FrManifoldCounts planeFriction, float frictionDynamic,
+                                 const BodyDelta& delta) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred;
+  const Kokkos::View<const float* [3], CpMem> angVelPred = pred.angVelPred;
+  const Kokkos::View<float* [3], CpMem> deltaVel = delta.deltaVel;
+  const Kokkos::View<float* [3], CpMem> deltaAngVel = delta.deltaAngVel;
   CpExec space;
   Kokkos::deep_copy(space, deltaVel, 0.0f);
   Kokkos::deep_copy(space, deltaAngVel, 0.0f);

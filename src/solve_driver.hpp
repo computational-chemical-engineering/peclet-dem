@@ -1906,9 +1906,8 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
     countFrictionContacts(P.contacts, nc, P.realIndices, P.planeFriction);
     hooks.syncFrictionCounts(P);
     // World-frame inverse inertia at the phase's frozen orientation P.quat (§12 S15).
-    solveContactFriction(P.contacts, nc, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                         P.realIndices, P.planeFriction, P.frictionDynamic, P.deltaVel,
-                         P.deltaAngVel);
+    solveContactFriction(P.contacts, nc, P.bodyState(), P.bodyPred(), P.realIndices,
+                         P.planeFriction, P.frictionDynamic, P.bodyDelta());
     applyVelocityDeltas(P.numParticles, P.velPred, P.angVelPred, P.deltaVel, P.deltaAngVel);
     if constexpr (Hooks::distributed)
       hooks.syncVelocities(P);  // publish the friction velocity update to the ghosts
