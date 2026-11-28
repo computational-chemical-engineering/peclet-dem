@@ -53,6 +53,16 @@ struct BodyPred {
   Kokkos::View<float* [3], CpMem> angVelPred;
 };
 
+/// The solve's per-body accumulators: position/orientation and velocity corrections and the
+/// per-body constraint counts (Particles::bodyDelta()).
+struct BodyDelta {
+  Kokkos::View<float* [3], CpMem> deltaPos;
+  Kokkos::View<float* [4], CpMem> deltaQuat;
+  Kokkos::View<float* [3], CpMem> deltaVel;
+  Kokkos::View<float* [3], CpMem> deltaAngVel;
+  Kokkos::View<int*, CpMem> constraintCounts;
+};
+
 /// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
 /// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
 /// key-sorted copy (Particles::prevPairLedger()).

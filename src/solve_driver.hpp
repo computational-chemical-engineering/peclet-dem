@@ -599,8 +599,7 @@ inline void runOverlapProjection(Particles& P, int nc, const Hooks& hooks, CpExe
       // Mass-split Jacobi (see the velocity branch): count, global counts, solve, add.
       countPositionJacobi(P.contacts, nc, P.constraintCounts);
       hooks.syncContactCounts(P);
-      solvePosition(P.contacts, nc, P.invMass, P.posPred, P.quatPred, P.quat, P.invInertia,
-                    P.deltaPos, P.deltaQuat, P.constraintCounts, P.maxOverlap, {}, 0,
+      solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap, {}, 0,
                     /*massSplit=*/true);
       applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel, P.constraintCounts,
                    /*averaged=*/false);

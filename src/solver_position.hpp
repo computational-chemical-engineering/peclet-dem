@@ -52,17 +52,21 @@ inline void countPositionJacobi(Kokkos::View<const ContactC*, CpMem> contacts, i
 /// averages the sum by 1/count -- the pre-framework count-averaged Jacobi, kept ONLY for the kernel
 /// unit test against its serial reference; no production path calls it (the colour-saturation
 /// fallbacks were deleted with complete colouring, docs/contact_solve_framework.md §4.2 / §12 S3).
-inline void solvePosition(
-    Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> posPred,
-    Kokkos::View<const float* [4], CpMem> quatPred,
-    Kokkos::View<const float* [4], CpMem> quatStatic,
-    Kokkos::View<const float* [3], CpMem> invInertia, Kokkos::View<float* [3], CpMem> deltaPos,
-    Kokkos::View<float* [4], CpMem> deltaQuat, Kokkos::View<int*, CpMem> constraintCounts,
-    Kokkos::View<float, CpMem> maxOverlap, Kokkos::View<const int*, CpMem> onlyColor = {},
-    int colorFilter = 0, bool massSplit = false) {
-  (void)invInertia;  // translation-only diagonal (below); kept in the signature for the callers
-  (void)deltaQuat;   // never written: the rotation was never applied (applyUpdates)
+/// Reads `bodies` (invMass, and quat as the static orientation) and `pred` (posPred, quatPred);
+/// accumulates into `delta` (deltaPos, constraintCounts). Translation-only diagonal (below): the
+/// inertia is not read, and deltaQuat is never written (the rotation was never applied,
+/// applyUpdates).
+inline void solvePosition(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                          const BodyState& bodies, const BodyPred& pred, const BodyDelta& delta,
+                          Kokkos::View<float, CpMem> maxOverlap,
+                          Kokkos::View<const int*, CpMem> onlyColor = {}, int colorFilter = 0,
+                          bool massSplit = false) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> posPred = pred.posPred;
+  const Kokkos::View<const float* [4], CpMem> quatPred = pred.quatPred;
+  const Kokkos::View<const float* [4], CpMem> quatStatic = bodies.quat;
+  const Kokkos::View<float* [3], CpMem> deltaPos = delta.deltaPos;
+  const Kokkos::View<int*, CpMem> constraintCounts = delta.constraintCounts;
   CpExec space;
   const bool filt = onlyColor.extent(0) > 0;
   Kokkos::parallel_for(

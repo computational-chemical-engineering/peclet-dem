@@ -109,6 +109,9 @@ struct Particles {
     return {pos, vel, quat, angVel, invMass, invInertia, scale, shapeId};
   }
   BodyPred bodyPred() const { return {posPred, velPred, quatPred, angVelPred}; }
+  BodyDelta bodyDelta() const {
+    return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
+  }
   PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
   PairLedger prevPairLedger() const {
     return {prevPairKeys, prevLambda, prevLambdaT, prevRestBank, prevRestVPeak};
