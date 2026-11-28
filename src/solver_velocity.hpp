@@ -110,16 +110,18 @@ struct ShockGate {
 /// -- the pre-framework count-averaged Jacobi, kept ONLY for the kernel unit test against its
 /// serial reference; no production path calls it (the colour-saturation fallbacks were deleted
 /// with complete colouring, docs/contact_solve_framework.md §4.2 / §12 S3).
+/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred) at REAL indices.
 inline void solveVelocity(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> invInertia,
-    Kokkos::View<const float* [4], CpMem> quat, Kokkos::View<const float* [3], CpMem> velPred,
-    Kokkos::View<const float* [3], CpMem> angVelPred, Kokkos::View<const int*, CpMem> realIdx,
-    float growthRate, float restitutionNormal, float restVelThreshold,
-    Kokkos::View<float* [3], CpMem> deltaVel, Kokkos::View<float* [3], CpMem> deltaAngVel,
-    Kokkos::View<int*, CpMem> velCounts, Kokkos::View<const int*, CpMem> onlyColor = {},
-    int colorFilter = 0, const ShockPropagation& shock = {}, bool massSplit = false,
-    bool dedupTwins = true) {
+    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds, const BodyState& bodies,
+    const BodyPred& pred, Kokkos::View<const int*, CpMem> realIdx, float growthRate,
+    float restitutionNormal, float restVelThreshold, Kokkos::View<float* [3], CpMem> deltaVel,
+    Kokkos::View<float* [3], CpMem> deltaAngVel, Kokkos::View<int*, CpMem> velCounts,
+    Kokkos::View<const int*, CpMem> onlyColor = {}, int colorFilter = 0,
+    const ShockPropagation& shock = {}, bool massSplit = false, bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent,
                                                   grounded = shock.grounded;
   const Kokkos::View<const float* [3], CpMem> posPred = shock.posPred;

@@ -869,9 +869,9 @@ inline void massSplitVelocityIteration(Particles& P, int nm, const Hooks& hooks,
   countVelocityJacobi(P.manifolds, nm, P.realIndices, P.constraintCounts,
                       /*dedupTwins*/ !Hooks::distributed);
   hooks.syncContactCounts(P);
-  solveVelocity(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                P.realIndices, P.growthRate, P.restitutionNormal, vRest, P.deltaVel, P.deltaAngVel,
-                P.constraintCounts, {}, 0, {}, /*massSplit=*/true,
+  solveVelocity(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.growthRate,
+                P.restitutionNormal, vRest, P.deltaVel, P.deltaAngVel, P.constraintCounts, {}, 0,
+                {}, /*massSplit=*/true,
                 /*dedupTwins*/ !Hooks::distributed);
   applyVelocityDeltasAveraged(P.numParticles, P.velPred, P.angVelPred, P.deltaVel, P.deltaAngVel,
                               P.constraintCounts, /*averaged=*/false);
