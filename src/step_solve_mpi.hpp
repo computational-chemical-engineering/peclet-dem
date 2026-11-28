@@ -337,11 +337,11 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
 
   // 7. Commit (owned results kept; the ghost slots, reconciled by the final sync, are dropped and
   // re-gathered next substep).
-  finalCommit(P.numReal, P.pos, P.invMass, P.posPred, P.quat, P.quatPred, P.domain);
+  finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   if (P.thermostatTau > 0.0f && P.dt > 0.0f)
-    applyThermostat(P.numReal, P.vel, P.invMass, P.angVel, P.invInertia, P.quat, P.thermostatKB,
-                    P.thermostatTau, P.thermostatTemp, P.dt);
+    applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
+                    P.dt);
 
   P.numParticles = P.numReal;  // restore owned-only active count for getters
 }

@@ -266,7 +266,7 @@ inline void demStep(Particles& P) {
       Kokkos::resize(savedInvMass, P.capacity);
     P.invMass = savedInvMass;  // restore the real inverse mass for the commit / next step
   }
-  finalCommit(P.numReal, P.pos, P.invMass, P.posPred, P.quat, P.quatPred, P.domain);
+  finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   // Sleep detection: a grounded body whose motion stayed below the resting floor for K substeps
   // goes to sleep (velocity zeroed). Runs on the committed velocities + the solve's grounded
@@ -277,8 +277,8 @@ inline void demStep(Particles& P) {
 
   // Berendsen thermostat at the end of the step (CUDA Simulation::step), tau>0 enables.
   if (P.thermostatTau > 0.0f && P.dt > 0.0f)
-    applyThermostat(P.numReal, P.vel, P.invMass, P.angVel, P.invInertia, P.quat, P.thermostatKB,
-                    P.thermostatTau, P.thermostatTemp, P.dt);
+    applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
+                    P.dt);
 }
 
 /// Max pair interpenetration on the *committed* state (faithful to CUDA

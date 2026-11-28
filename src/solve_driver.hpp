@@ -1924,8 +1924,7 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
       hooks.syncVelocities(P);  // publish the friction velocity update to the ghosts
   }
 
-  applyVelocityAndPredictPosition(P.numParticles, P.pos, P.invMass, P.vel, P.quat, P.velPred,
-                                  P.angVelPred, P.posPred, P.quatPred, P.angVel, P.dt);
+  applyVelocityAndPredictPosition(P.numParticles, P.bodyState(), P.bodyPred(), P.dt);
   if constexpr (Hooks::distributed)
     hooks.publishPositions(P);
 
