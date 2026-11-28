@@ -229,11 +229,13 @@ inline int colorContacts(Kokkos::View<const ContactC*, CpMem> contacts, int numC
 /// contact keys for the subsequent commit. Returns the number of colours used.
 inline int colorContactsIncremental(
     Kokkos::View<const ContactC*, CpMem> contacts, int numContacts, int numBodies,
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const int*, CpMem> prevColor, int prevCount, Kokkos::View<int*, CpMem> cColor,
+    const CarriedColors& carried, Kokkos::View<int*, CpMem> cColor,
     Kokkos::View<unsigned long long*, CpMem> keysOut, Kokkos::View<long long*, CpMem> bodyWinner,
     Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover, bool forceFull,
     Kokkos::View<const unsigned char*, CpMem> sleepMask = {}, PosUnits units = {}) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
+  const Kokkos::View<const int*, CpMem> prevColor = carried.color;
+  const int prevCount = carried.count;
   leftover = 0;
   CpExec space;
   if (numContacts <= 0 || numBodies <= 0)

@@ -408,12 +408,13 @@ inline int colorManifolds(Kokkos::View<const ManifoldC*, CpMem> manifolds, int n
 /// neighbourhood it never arbitrated against, so the distributed path keeps the full recolour.
 inline int colorManifoldsIncremental(
     Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const int*, CpMem> realIdx, int numReal,
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const int*, CpMem> prevColor, int prevCount, Kokkos::View<int*, CpMem> mColor,
-    Kokkos::View<long long*, CpMem> bodyWinner, Kokkos::View<std::uint64_t*, CpMem> bodyMask,
-    int& leftover, bool forceFull, Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
-    bool dedupTwins = true) {
+    Kokkos::View<const int*, CpMem> realIdx, int numReal, const CarriedColors& carried,
+    Kokkos::View<int*, CpMem> mColor, Kokkos::View<long long*, CpMem> bodyWinner,
+    Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover, bool forceFull,
+    Kokkos::View<const unsigned char*, CpMem> sleepMask = {}, bool dedupTwins = true) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
+  const Kokkos::View<const int*, CpMem> prevColor = carried.color;
+  const int prevCount = carried.count;
   leftover = 0;
   CpExec space;
   if (numManifolds <= 0 || numReal <= 0)

@@ -63,6 +63,14 @@ struct BodyDelta {
   Kokkos::View<int*, CpMem> constraintCounts;
 };
 
+/// The previous substep's colour ledger for an incremental colouring: the key-sorted pair keys,
+/// their colours, and the ledger length (Particles::prevContactColors() / prevManifoldColors()).
+struct CarriedColors {
+  Kokkos::View<const unsigned long long*, CpMem> keys;
+  Kokkos::View<const int*, CpMem> color;
+  int count = 0;
+};
+
 /// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
 /// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
 /// key-sorted copy (Particles::prevPairLedger()).

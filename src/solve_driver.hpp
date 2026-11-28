@@ -373,15 +373,11 @@ inline int colorVelocityPhase(Particles& P, int nm, int nBodies, bool usePersist
     // A substep coloured through hub copies carried per-COPY colours: recolour in full.
     bool didFull = (P.prevPairCount <= 0) || P.velCopiesLastSubstep;
     numColors = colorManifoldsIncremental(
-        P.manifolds, nm, P.realIndices, nBodies,
-        Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-        Kokkos::View<const int*, CpMem>(P.prevManifoldColor), P.prevPairCount, P.manifoldColor,
+        P.manifolds, nm, P.realIndices, nBodies, P.prevManifoldColors(), P.manifoldColor,
         P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ didFull, mSleep);
     if (!didFull && P.velLastFullColors > 0 && numColors > (P.velLastFullColors * 13) / 10) {
       numColors = colorManifoldsIncremental(
-          P.manifolds, nm, P.realIndices, nBodies,
-          Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-          Kokkos::View<const int*, CpMem>(P.prevManifoldColor), P.prevPairCount, P.manifoldColor,
+          P.manifolds, nm, P.realIndices, nBodies, P.prevManifoldColors(), P.manifoldColor,
           P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ true, mSleep);
       didFull = true;
     }
@@ -449,18 +445,13 @@ inline int colorPositionPhase(Particles& P, int nc, int nm, bool usePersistPre, 
   if (incrPosColor) {
     posDidFull = (P.posPrevContactCount <= 0);
     numPosColors = colorContactsIncremental(
-        P.contacts, numPosUnits, P.numParticles,
-        Kokkos::View<const unsigned long long*, CpMem>(P.prevContactKeys),
-        Kokkos::View<const int*, CpMem>(P.prevContactColor), P.posPrevContactCount, P.unitColor,
-        P.contactKeys, P.bodyWinner, P.bodyColorMask, posLeftover,
-        /*forceFull*/ posDidFull, cSleep, posUnits);
+        P.contacts, numPosUnits, P.numParticles, P.prevContactColors(), P.unitColor, P.contactKeys,
+        P.bodyWinner, P.bodyColorMask, posLeftover, /*forceFull*/ posDidFull, cSleep, posUnits);
     if (!posDidFull && P.posLastFullColors > 0 && numPosColors > (P.posLastFullColors * 13) / 10) {
-      numPosColors = colorContactsIncremental(
-          P.contacts, numPosUnits, P.numParticles,
-          Kokkos::View<const unsigned long long*, CpMem>(P.prevContactKeys),
-          Kokkos::View<const int*, CpMem>(P.prevContactColor), P.posPrevContactCount, P.unitColor,
-          P.contactKeys, P.bodyWinner, P.bodyColorMask, posLeftover,
-          /*forceFull*/ true, cSleep, posUnits);
+      numPosColors =
+          colorContactsIncremental(P.contacts, numPosUnits, P.numParticles, P.prevContactColors(),
+                                   P.unitColor, P.contactKeys, P.bodyWinner, P.bodyColorMask,
+                                   posLeftover, /*forceFull*/ true, cSleep, posUnits);
       posDidFull = true;
     }
     if (posDidFull)

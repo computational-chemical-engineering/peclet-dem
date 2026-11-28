@@ -113,6 +113,12 @@ struct Particles {
     return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
   }
   PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
+  CarriedColors prevContactColors() const {
+    return {prevContactKeys, prevContactColor, posPrevContactCount};
+  }
+  CarriedColors prevManifoldColors() const {
+    return {prevPairKeys, prevManifoldColor, prevPairCount};
+  }
   PairLedger prevPairLedger() const {
     return {prevPairKeys, prevLambda, prevLambdaT, prevRestBank, prevRestVPeak};
   }
