@@ -1486,15 +1486,12 @@ inline void closeVelocityPhase(Particles& P, int nm, const Hooks& hooks,
                           Kokkos::View<const float*, CpMem>(P.restRel), P.restBank, P.restVPeak,
                           /*dedupTwins*/ !Hooks::distributed);
   if (usePGS) {  // save the converged force network for next substep's warm start
-    commitPairKeysLambda(
-        P.pairKeys, P.lambdaAcc, P.lambdaT, Kokkos::View<const float*, CpMem>(P.restBank),
-        Kokkos::View<const float*, CpMem>(P.restVPeak), P.prevPairKeys, P.prevLambda, P.prevLambdaT,
-        P.prevRestBank, P.prevRestVPeak, P.commitPerm, nm,
-        // Carry the per-manifold colour by pair key (single-GPU incremental
-        // colouring warm start; empty on the distributed path).
-        Hooks::distributed ? Kokkos::View<const int*, CpMem>()
-                           : Kokkos::View<const int*, CpMem>(P.manifoldColor),
-        Hooks::distributed ? Kokkos::View<int*, CpMem>() : P.prevManifoldColor);
+    commitPairKeysLambda(P.pairLedger(), P.prevPairLedger(), P.commitPerm, nm,
+                         // Carry the per-manifold colour by pair key (single-GPU incremental
+                         // colouring warm start; empty on the distributed path).
+                         Hooks::distributed ? Kokkos::View<const int*, CpMem>()
+                                            : Kokkos::View<const int*, CpMem>(P.manifoldColor),
+                         Hooks::distributed ? Kokkos::View<int*, CpMem>() : P.prevManifoldColor);
     P.prevPairCount = nm;
   }
 }

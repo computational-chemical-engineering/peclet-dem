@@ -53,6 +53,17 @@ struct BodyPred {
   Kokkos::View<float* [3], CpMem> angVelPred;
 };
 
+/// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
+/// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
+/// key-sorted copy (Particles::prevPairLedger()).
+struct PairLedger {
+  Kokkos::View<unsigned long long*, CpMem> keys;
+  Kokkos::View<float*, CpMem> lambda;
+  Kokkos::View<float* [3], CpMem> lambdaT;
+  Kokkos::View<float*, CpMem> restBank;
+  Kokkos::View<float*, CpMem> restVPeak;
+};
+
 /// Portable mirror of ParticleSystem.cuh ContactConstraint (the fields this reduction touches).
 struct ContactC {
   int bodyA;
@@ -225,17 +236,22 @@ inline void gatherWarmLambda(
 
 /// Save this substep's keys + converged impulses (normal AND tangential) and key-sort them for
 /// next substep's gather. A permutation sort carries both value arrays through one key sort.
-inline void commitPairKeysLambda(
-    Kokkos::View<const unsigned long long*, CpMem> keys, Kokkos::View<const float*, CpMem> lambda,
-    Kokkos::View<const float* [3], CpMem> lambdaT, Kokkos::View<const float*, CpMem> restBank,
-    Kokkos::View<const float*, CpMem> restVPeak, Kokkos::View<unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<float*, CpMem> prevLambda, Kokkos::View<float* [3], CpMem> prevLambdaT,
-    Kokkos::View<float*, CpMem> prevRestBank, Kokkos::View<float*, CpMem> prevRestVPeak,
-    Kokkos::View<int*, CpMem> perm,  // pooled scratch, >= n
-    int numManifolds,
-    // Optional: carry the per-manifold colour by pair key too
-    // (single-GPU incremental colouring; empty views = skip).
-    Kokkos::View<const int*, CpMem> color = {}, Kokkos::View<int*, CpMem> prevColor = {}) {
+/// `cur` (this substep's ledger) is read, `prev` written.
+inline void commitPairKeysLambda(const PairLedger& cur, const PairLedger& prev,
+                                 Kokkos::View<int*, CpMem> perm,  // pooled scratch, >= n
+                                 int numManifolds,
+                                 // Optional: carry the per-manifold colour by pair key too
+                                 // (single-GPU incremental colouring; empty views = skip).
+                                 Kokkos::View<const int*, CpMem> color = {},
+                                 Kokkos::View<int*, CpMem> prevColor = {}) {
+  const Kokkos::View<const unsigned long long*, CpMem> keys = cur.keys;
+  const Kokkos::View<const float*, CpMem> lambda = cur.lambda;
+  const Kokkos::View<const float* [3], CpMem> lambdaT = cur.lambdaT;
+  const Kokkos::View<const float*, CpMem> restBank = cur.restBank, restVPeak = cur.restVPeak;
+  const Kokkos::View<unsigned long long*, CpMem> prevKeys = prev.keys;
+  const Kokkos::View<float*, CpMem> prevLambda = prev.lambda;
+  const Kokkos::View<float* [3], CpMem> prevLambdaT = prev.lambdaT;
+  const Kokkos::View<float*, CpMem> prevRestBank = prev.restBank, prevRestVPeak = prev.restVPeak;
   if (numManifolds <= 0)
     return;
   CpExec space;

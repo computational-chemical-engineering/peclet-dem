@@ -109,6 +109,10 @@ struct Particles {
     return {pos, vel, quat, angVel, invMass, invInertia, scale, shapeId};
   }
   BodyPred bodyPred() const { return {posPred, velPred, quatPred, angVelPred}; }
+  PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
+  PairLedger prevPairLedger() const {
+    return {prevPairKeys, prevLambda, prevLambdaT, prevRestBank, prevRestVPeak};
+  }
 
   // --- collision/contact/manifold buffers ---
   Kokkos::View<int* [2], CpMem> pairs;        // broadphase candidates (maxPairs)
