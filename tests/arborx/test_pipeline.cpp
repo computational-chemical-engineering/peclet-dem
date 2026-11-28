@@ -155,8 +155,7 @@ int main(int argc, char** argv) {
 
       // 8. position solve (one iteration): project + Jacobi count-average.
       solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap);
-      applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel,
-                   P.constraintCounts);
+      applyUpdates(P.numParticles, P.bodyPred(), P.bodyDelta());
 
       // 9. final commit + periodic wrap.
       finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);

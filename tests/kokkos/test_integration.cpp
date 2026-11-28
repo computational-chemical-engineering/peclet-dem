@@ -160,7 +160,8 @@ int main(int argc, char** argv) {
       for (int i = 0; i < N; ++i)
         cnt[i] = 1 + (i % 3);
     }
-    applyUpdates(N, posPred, velPred, deltaPos, deltaVel, cc);
+    applyUpdates(N, pred,
+                 BodyDelta{.deltaPos = deltaPos, .deltaVel = deltaVel, .constraintCounts = cc});
     finalCommit(N, bodies, pred, dom);
 
     // gather
