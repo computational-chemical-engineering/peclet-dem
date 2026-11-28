@@ -38,6 +38,20 @@ Gate: `PECLET_SUITE=<suite> codehealth gate`; bitwise = `state_hash` on the host
 Evidence from `codehealth stats` over dem-s1..s8 (38 records, 2026-11-15):
 - extract-kernel-phase: 12 tries, 11 accepted, 1 gate-fail (build_host); mean drop 7.4, 32 % relocated. Hint: promote.
 - launch-params-struct: 5/5 accepted, mean drop 14.2, 0 % relocated (S2; S8 hertzWallForces 24 -> 9 params, solveVelocityColoredGS 20 -> 8). Hint: promote.
+  dem-s10 (WO-42, 2026-11-28/29, `runs/dem-s10.jsonl`): 10 tries, 9 accepted, 1 gate-fail (step 3, a
+  default-budget G-fma miss, re-applied as step 5 under the 11-29 rule); mean drop 12.1, 0 % relocated. Params
+  debt over the WO-42 targets 616 -> 507, debt 1260.7 -> 1150.7, brains 3 -> 3. One vocabulary: `BodyState`/
+  `BodyPred` and `PairLedger` (accessors on Particles), plus the existing `VelocitySweepBodies`,
+  `PoissonBankViews`, `ShockPropagation`, `HertzBodies`/`HertzShapes`, `VelocityPhaseViews`, and `GhostRange`.
+  Every step: SASS S0 only, bitwise state_hash and G-branch. G-fma is judged at `--param=inline-unit-growth=400`
+  on both sides (Desk dem-gfma-rule A): at GCC's default budget 5 of the 10 tries flipped 2-4 of the 9 cases through
+  TU-wide inlining in dem_bindings.cpp although no XPBD code changed; the raised budget gave 9/9 on every step.
+  **When not (cpp@1, tool 0.4.0):** lizard names every `Kokkos::View<...> x` parameter `Kokkos`, so the captures
+  metric counts a View parameter 0 times and the same View unpacked to a local once. Unpacking a kernel whose
+  true capture count exceeds 12 raises zone-K debt and the ratchet refuses it (solveVelocity captures 12 -> 16,
+  K 167.7 -> 169.7; hertzShapePairForces K +1.5). Left for that reason: solveVelocity, hertzShapePairForces,
+  gatherWarmLambda, detectContacts/WallSdf/Boundary, predictVelocity, generateGhosts, generateSdf. Run the
+  ratchet before building a step.
 - host-state-owner: 6/6 accepted (S7 B1–B6), mean drop 10.5, 0 % relocated; demSolveContacts 87.7 -> 21.2, out of brain.
 - device-helper-extraction: 3 tries, 2 accepted, 1 review-reject (G-sass: `hertzWallModuli` turned 4 IMAD.WIDE into IMAD.WIDE.U32); mean drop 2.3.
 - device-split-solveone (S7 A1–A3, logged under that id): 3/3 landed, mean drop 13.8; the A2/A3/A4 seams that failed G-fma were not committed (see anti-patterns).
