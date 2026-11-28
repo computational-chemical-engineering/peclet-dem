@@ -1534,49 +1534,51 @@ struct PGSManifoldSweep {
   }
 };
 
+/// The bodies a velocity sweep reads and updates in place: mass data and orientation, the
+/// predicted velocities, the canonical velocity slot realIdx and the hub-copy slot overrides
+/// (`ov`, §4.4; empty = realIdx).
+struct VelocitySweepBodies {
+  Kokkos::View<const float*, CpMem> invMass;
+  Kokkos::View<const float* [3], CpMem> invInertia;
+  Kokkos::View<const float* [4], CpMem> quat;
+  Kokkos::View<float* [3], CpMem> velPred;
+  Kokkos::View<float* [3], CpMem> angVelPred;
+  Kokkos::View<const int*, CpMem> realIdx;
+  SlotOverride ov = {};
+};
+
+/// Event-level (Poisson) restitution views, all empty when the model is off.
+struct PoissonBankViews {
+  Kokkos::View<float*, CpMem> bank, rel;
+  Kokkos::View<const float*, CpMem> vPeak;
+  Kokkos::View<float*, CpMem> orphan, orphanPeak;  // orphanPeak writable (the copies' seeds/folds)
+};
+
 /// Build the shared per-manifold sweep functor (the colored launch loop, the fused kernels and
 /// the fused multilevel iteration loop all run this one body). maxApproachQS empty => aliased
-/// to maxApproach (the duplicate atomic_max is idempotent).
+/// to maxApproach (the duplicate atomic_max is idempotent). `bank`: the Poisson restitution
+/// views (PGSManifoldSweep's restBank .. restOrphanVPeak).
 inline PGSManifoldSweep makePGSManifoldSweep(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, Kokkos::View<const float*, CpMem> invMass,
-    Kokkos::View<const float* [3], CpMem> invInertia, Kokkos::View<const float* [4], CpMem> quat,
-    Kokkos::View<float* [3], CpMem> velPred, Kokkos::View<float* [3], CpMem> angVelPred,
-    Kokkos::View<const int*, CpMem> realIdx, float growthRate, float restitutionNormal,
-    float restVelThreshold, Kokkos::View<float, CpMem> maxApproach,
-    Kokkos::View<float, CpMem> maxApproachQS, Kokkos::View<float*, CpMem> lambdaAcc,
-    Kokkos::View<const float*, CpMem> vn0, Kokkos::View<const unsigned char*, CpMem> sideFlag,
-    Kokkos::View<float* [3], CpMem> lambdaT, float frictionDynamic,
-    Kokkos::View<const float* [3], CpMem> vt0, float restitutionTangent,
-    Kokkos::View<const float*, CpMem> posImpulse, Kokkos::View<float*, CpMem> restBank,
-    Kokkos::View<float*, CpMem> restRel, Kokkos::View<const float*, CpMem> restVPeak,
-    Kokkos::View<float*, CpMem> restOrphan, Kokkos::View<const float*, CpMem> restOrphanVPeak,
-    SlotOverride ov = {}) {
-  return PGSManifoldSweep{manifolds,
-                          invMass,
-                          invInertia,
-                          quat,
-                          velPred,
-                          angVelPred,
-                          realIdx,
-                          growthRate,
-                          restitutionNormal,
-                          restVelThreshold,
-                          maxApproach,
-                          maxApproachQS.data() ? maxApproachQS : maxApproach,
-                          lambdaAcc,
-                          vn0,
-                          sideFlag,
-                          lambdaT,
-                          frictionDynamic,
-                          vt0,
-                          restitutionTangent,
-                          posImpulse,
-                          restBank,
-                          restRel,
-                          restVPeak,
-                          restOrphan,
-                          restOrphanVPeak,
-                          ov};
+    Kokkos::View<const ManifoldC*, CpMem> manifolds, const VelocitySweepBodies& bodies,
+    float growthRate, float restitutionNormal, float restVelThreshold,
+    Kokkos::View<float, CpMem> maxApproach, Kokkos::View<float, CpMem> maxApproachQS,
+    Kokkos::View<float*, CpMem> lambdaAcc, Kokkos::View<const float*, CpMem> vn0,
+    Kokkos::View<const unsigned char*, CpMem> sideFlag, Kokkos::View<float* [3], CpMem> lambdaT,
+    float frictionDynamic, Kokkos::View<const float* [3], CpMem> vt0, float restitutionTangent,
+    Kokkos::View<const float*, CpMem> posImpulse, const PoissonBankViews& bank) {
+  return PGSManifoldSweep{manifolds,          bodies.invMass,
+                          bodies.invInertia,  bodies.quat,
+                          bodies.velPred,     bodies.angVelPred,
+                          bodies.realIdx,     growthRate,
+                          restitutionNormal,  restVelThreshold,
+                          maxApproach,        maxApproachQS.data() ? maxApproachQS : maxApproach,
+                          lambdaAcc,          vn0,
+                          sideFlag,           lambdaT,
+                          frictionDynamic,    vt0,
+                          restitutionTangent, posImpulse,
+                          bank.bank,          bank.rel,
+                          bank.vPeak,         bank.orphan,
+                          bank.orphanPeak,    bodies.ov};
 }
 
 /// Returns true when the sweep (or, with `loop`, the whole iteration loop) was submitted;
@@ -1791,19 +1793,6 @@ struct ColoredManifolds {
   int numManifolds;
   Kokkos::View<const int*, CpMem> mColor;
   int numColors;
-};
-
-/// The bodies a velocity sweep reads and updates in place: mass data and orientation, the
-/// predicted velocities, the canonical velocity slot realIdx and the hub-copy slot overrides
-/// (`ov`, §4.4; empty = realIdx).
-struct VelocitySweepBodies {
-  Kokkos::View<const float*, CpMem> invMass;
-  Kokkos::View<const float* [3], CpMem> invInertia;
-  Kokkos::View<const float* [4], CpMem> quat;
-  Kokkos::View<float* [3], CpMem> velPred;
-  Kokkos::View<float* [3], CpMem> angVelPred;
-  Kokkos::View<const int*, CpMem> realIdx;
-  SlotOverride ov = {};
 };
 
 /// World-frame angular velocity change of an angular impulse `jang` on a body with diagonal
