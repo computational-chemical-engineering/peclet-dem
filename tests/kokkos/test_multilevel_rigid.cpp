@@ -500,7 +500,8 @@ DevOut runDevice(const Scene& s, bool rot) {
   if (!rot)
     Kokkos::deep_copy(S.invIG, 0.0f);  // every group translation-only (the release fallback)
   Kokkos::View<float, CpMem> maxApp("maxApp");
-  multilevelCoarseCycle(man, M, realIdx, invMass, vel, lambda, maxApp, N, H, S, kSweeps, body);
+  multilevelCoarseCycle(MlManifoldViews{man, realIdx, lambda, maxApp}, M, invMass, vel, N, H, S,
+                        kSweeps, body);
   Kokkos::fence();
   DevOut o;
   auto down = [](auto d, std::vector<float>& h) {
@@ -545,8 +546,9 @@ DevOut runDevice(const Scene& s, bool rot) {
             angG(gB1, c) = sv[9 + c];
           }
         });
-    const MlCoarseSweep f = makeMlCoarseSweep(man, realIdx, S, lambda, maxApp,
-                                              Kokkos::View<const float*, CpMem>(), body);
+    const MlCoarseSweep f = makeMlCoarseSweep(
+        MlManifoldViews{man, realIdx, lambda, maxApp, Kokkos::View<const float*, CpMem>()}, S,
+        body);
     Kokkos::View<float[2], CpMem> out("rowOut");
     const int idx = s.singletonIdx;
     Kokkos::parallel_for(
