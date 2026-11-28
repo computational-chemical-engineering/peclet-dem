@@ -139,8 +139,11 @@ int main(int argc, char** argv) {
       Kokkos::deep_copy(deltaAngVel, g);
     }
     applyVelocityDeltas(N, velPred, angVelPred, deltaVel, deltaAngVel);
-    applyVelocityAndPredictPosition(N, pos, invMass, vel, quat, velPred, angVelPred, posPred,
-                                    quatPred, angVel, dt);
+    const BodyState bodies{
+        .pos = pos, .vel = vel, .quat = quat, .angVel = angVel, .invMass = invMass};
+    const BodyPred pred{
+        .posPred = posPred, .velPred = velPred, .quatPred = quatPred, .angVelPred = angVelPred};
+    applyVelocityAndPredictPosition(N, bodies, pred, dt);
     // inject delta positions + counts (emulate a position-solve result)
     {
       auto h = Kokkos::create_mirror_view(deltaPos);
@@ -158,7 +161,7 @@ int main(int argc, char** argv) {
         cnt[i] = 1 + (i % 3);
     }
     applyUpdates(N, posPred, velPred, deltaPos, deltaVel, cc);
-    finalCommit(N, pos, invMass, posPred, quat, quatPred, dom);
+    finalCommit(N, bodies, pred, dom);
 
     // gather
     auto g3 = [&](V3 v) {
