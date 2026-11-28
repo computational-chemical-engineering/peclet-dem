@@ -43,12 +43,13 @@ KOKKOS_INLINE_FUNCTION void contactArmsMid(const ContactC& c, F3& rA, F3& rB) {
 /// wall, not just its own one-shot gravity approach (computePlaneLoad). Without this a deep bed
 /// slips against a moving wall instead of being dragged up (a rotating drum stays flat).
 inline void accumulateNormalImpulse(Kokkos::View<ContactC*, CpMem> contacts, int numContacts,
-                                    Kokkos::View<const float*, CpMem> invMass,
-                                    Kokkos::View<const float* [3], CpMem> invInertia,
-                                    Kokkos::View<const float* [3], CpMem> velPred,
-                                    Kokkos::View<const float* [3], CpMem> angVelPred,
+                                    const BodyState& bodies, const BodyPred& pred,
                                     Kokkos::View<const int*, CpMem> realIdx, float growthRate,
                                     bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred;
+  const Kokkos::View<const float* [3], CpMem> angVelPred = pred.angVelPred;
   using detail::computeW;
   CpExec space;
   Kokkos::parallel_for(
@@ -99,11 +100,12 @@ inline void accumulateNormalImpulse(Kokkos::View<ContactC*, CpMem> contacts, int
 /// Plane (idB<0) one-shot loads. Zeros planeFriction first (both columns), then sets the
 /// per-contact friction_lambda_n and the per-body max plane load (.x).
 inline void computePlaneLoad(Kokkos::View<ContactC*, CpMem> contacts, int numContacts,
-                             Kokkos::View<const float*, CpMem> invMass,
-                             Kokkos::View<const float* [3], CpMem> invInertia,
-                             Kokkos::View<const float* [3], CpMem> velPred,
-                             Kokkos::View<const float* [3], CpMem> angVelPred,
+                             const BodyState& bodies, const BodyPred& pred,
                              FrManifoldCounts planeFriction) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred;
+  const Kokkos::View<const float* [3], CpMem> angVelPred = pred.angVelPred;
   using detail::computeW;
   CpExec space;
   Kokkos::deep_copy(space, planeFriction, 0.0f);

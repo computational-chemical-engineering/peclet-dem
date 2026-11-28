@@ -930,8 +930,8 @@ inline void solveVelocityPhase(Particles& P, int nc, int nm, const Hooks& hooks,
   for (int it = 0; !velLoopDone && it < P.velocityIterations; ++it) {
     ++P.splitStats.velItersUsed;
     if (legacyFriction)
-      accumulateNormalImpulse(P.contacts, nc, P.invMass, P.invInertia, P.velPred, P.angVelPred,
-                              P.realIndices, P.growthRate,
+      accumulateNormalImpulse(P.contacts, nc, P.bodyState(), P.bodyPred(), P.realIndices,
+                              P.growthRate,
                               /*dedupTwins*/ !Hooks::distributed);
     if (P.velocityUseGS) {
       if (usePGS) {
@@ -1746,8 +1746,7 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
               : Kokkos::View<const unsigned char*, CpMem>();
   const bool legacyFriction = friction && !(usePersistPre && P.velocityUseGS);
   if (legacyFriction)
-    computePlaneLoad(P.contacts, nc, P.invMass, P.invInertia, P.velPred, P.angVelPred,
-                     P.planeFriction);
+    computePlaneLoad(P.contacts, nc, P.bodyState(), P.bodyPred(), P.planeFriction);
 
   // Colour the manifold graph ONCE (topology-only; reused across the sweeps), then normal
   // restitution as colored Gauss–Seidel: correct multi-contact dissipation with no count-averaging
