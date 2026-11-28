@@ -392,12 +392,16 @@ struct VelocityPhaseViews {
 };
 
 // Velocity baselines: base*(g) = the ghost slot's current value.
-inline void haloMarkVelocityBaseline(const VelocityPhaseViews& vel, V3 baseV, V3 baseW, Vf baseO,
-                                     Vf basePk, Vi slot, int no, int ng) {
+inline void haloMarkVelocityBaseline(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
+                                     Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
   const Vf orphanPeak = vel.orphanPeak;
+  const V3 baseV = base.velPred;
+  const V3 baseW = base.angVelPred;
+  const Vf baseO = base.orphan;
+  const Vf basePk = base.orphanPeak;
   Kokkos::parallel_for(
       "peclet::dem::halo::markVelBase", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -411,13 +415,17 @@ inline void haloMarkVelocityBaseline(const VelocityPhaseViews& vel, V3 baseV, V3
 }
 // inc(g) = ghost slot - baseline, component-wise; the peak travels only if it rose above its
 // baseline (else 0), so a decayed owner peak is never undone.
-inline void haloPackVelocityIncrement(const VelocityPhaseViews& vel, V3 baseV, V3 baseW, Vf baseO,
-                                      Vf basePk, peclet::core::View<VelocityIncrement> inc, Vi slot,
-                                      int no, int ng) {
+inline void haloPackVelocityIncrement(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
+                                      peclet::core::View<VelocityIncrement> inc, Vi slot, int no,
+                                      int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
   const Vf orphanPeak = vel.orphanPeak;
+  const V3 baseV = base.velPred;
+  const V3 baseW = base.angVelPred;
+  const Vf baseO = base.orphan;
+  const Vf basePk = base.orphanPeak;
   Kokkos::parallel_for(
       "peclet::dem::halo::packVelInc", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -668,14 +676,17 @@ struct VelocityStateBNoRot {
   float peak;
 };
 
-inline void haloPackOpeningIncrement(const VelocityPhaseViews& vel, V3 baseV, V3 baseW, Vf baseO,
-                                     Vf basePk, Vi aVel, Vi aPos,
-                                     peclet::core::View<OpeningIncrement> inc, Vi slot, int no,
-                                     int ng) {
+inline void haloPackOpeningIncrement(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
+                                     Vi aVel, Vi aPos, peclet::core::View<OpeningIncrement> inc,
+                                     Vi slot, int no, int ng) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
   const Vf orphanPeak = vel.orphanPeak;
+  const V3 baseV = base.velPred;
+  const V3 baseW = base.angVelPred;
+  const Vf baseO = base.orphan;
+  const Vf basePk = base.orphanPeak;
   Kokkos::parallel_for(
       "peclet::dem::halo::packOpenInc", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const int s = no + slot(g);
@@ -906,15 +917,18 @@ inline constexpr bool kPayloadB =
 // 1 (velocity). inc = a(s) (x - baseline) for v, w and the orphan account; the peak travels only
 // from an active slot that raised it. A slot with a = 0 is never written by the phase; a debug
 // build checks that its increment is zero (a non-zero one would be dropped).
-inline void haloVelocityMPackZero(const VelocityPhaseViews& vel, V3 baseV, V3 baseW, Vf baseO,
-                                  Vf basePk, Vi aVel, peclet::core::View<VelocityIncrement> inc,
-                                  Vi slot, int no, int ng,
-                                  peclet::core::View<VelocityIncrement> ownedInc, Vi rows,
-                                  int nRows) {
+inline void haloVelocityMPackZero(const VelocityPhaseViews& vel, const VelocityPhaseViews& base,
+                                  Vi aVel, peclet::core::View<VelocityIncrement> inc, Vi slot,
+                                  int no, int ng, peclet::core::View<VelocityIncrement> ownedInc,
+                                  Vi rows, int nRows) {
   const V3 velPred = vel.velPred;
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
   const Vf orphanPeak = vel.orphanPeak;
+  const V3 baseV = base.velPred;
+  const V3 baseW = base.angVelPred;
+  const Vf baseO = base.orphan;
+  const Vf basePk = base.orphanPeak;
   Kokkos::parallel_for(
       "peclet::dem::halo::velMPackZero", Kokkos::RangePolicy<CpExec>(0, ng + nRows),
       KOKKOS_LAMBDA(int j) {
@@ -1032,7 +1046,7 @@ inline void haloVelocityMApply(const VelocityPhaseViews& vel, V3 seedV, V3 seedW
 // packed, still in the send buffer), atomic-maxed into `consensus`; the share B / k; the baseline.
 template <class S>
 inline void haloVelocityMUnpack(const VelocityPhaseViews& vel, peclet::core::View<S> ghost,
-                                V3 baseV, V3 baseW, Vf baseO, Vf basePk, Vi aVel, Vi kVel,
+                                const VelocityPhaseViews& base, Vi aVel, Vi kVel,
                                 peclet::core::View<VelocityIncrement> inc,
                                 Kokkos::View<float, CpMem> consensus, Vi slot, int no, int ng,
                                 bool shares) {
@@ -1040,6 +1054,10 @@ inline void haloVelocityMUnpack(const VelocityPhaseViews& vel, peclet::core::Vie
   const V3 angVelPred = vel.angVelPred;
   const Vf orphan = vel.orphan;
   const Vf orphanPeak = vel.orphanPeak;
+  const V3 baseV = base.velPred;
+  const V3 baseW = base.angVelPred;
+  const Vf baseO = base.orphan;
+  const Vf basePk = base.orphanPeak;
   Kokkos::parallel_for(
       "peclet::dem::halo::velMUnpack", Kokkos::RangePolicy<CpExec>(0, ng), KOKKOS_LAMBDA(int g) {
         const V3& wv = angVelPred;  // captured outside the constexpr-if (nvcc)
@@ -2058,8 +2076,8 @@ class ParticleHalo {
     if (numGhost_ <= 0)
       return;
     haloMarkVelocityBaseline(
-        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, baseVel_,
-        baseAngVel_, baseOrphan_, baseOrphanPeak_, ghostSlot_, numReal_, numGhost_);
+        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
+        velocityBaselines(), ghostSlot_, numReal_, numGhost_);
   }
   /// Deliver every ghost's velocity-phase change since its baseline onto its owner (reverse), then
   /// republish the owners (forward) and re-mark the baselines.
@@ -2076,8 +2094,8 @@ class ParticleHalo {
       return;
     }
     haloPackVelocityIncrement(
-        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, baseVel_,
-        baseAngVel_, baseOrphan_, baseOrphanPeak_, ghostVelInc_, ghostSlot_, numReal_, numGhost_);
+        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
+        velocityBaselines(), ghostVelInc_, ghostSlot_, numReal_, numGhost_);
     Kokkos::deep_copy(
         Kokkos::subview(ownedVelInc_, std::pair<std::size_t, std::size_t>(0, numReal_)),
         VelocityIncrement{});
@@ -2164,9 +2182,8 @@ class ParticleHalo {
     ensureClampCounter(P);
     const int no = numReal_, ng = numGhost_;
     haloPackOpeningIncrement(
-        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, baseVel_,
-        baseAngVel_, baseOrphan_, baseOrphanPeak_, P.aVel, P.aPos, ghostOpenInc_, ghostSlot_, no,
-        ng);
+        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
+        velocityBaselines(), P.aVel, P.aPos, ghostOpenInc_, ghostSlot_, no, ng);
     Kokkos::deep_copy(Kokkos::subview(ownedOpenInc_, std::pair<std::size_t, std::size_t>(0, no)),
                       OpeningIncrement{});
     dev_.reverse(ghostOpenInc_, ownedOpenInc_);
@@ -2389,9 +2406,9 @@ class ParticleHalo {
   /// VelocityState (+ B and the peak under Poisson), re-mark seeds, shares and baselines.
   void syncVelocitiesM(Particles& P, bool rotation) {
     haloVelocityMPackZero(
-        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, baseVel_,
-        baseAngVel_, baseOrphan_, baseOrphanPeak_, P.aVel, ghostVelInc_, ghostSlot_, numReal_,
-        numGhost_, ownedVelInc_, velRows_, nVelRows_);
+        VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak},
+        velocityBaselines(), P.aVel, ghostVelInc_, ghostSlot_, numReal_, numGhost_, ownedVelInc_,
+        velRows_, nVelRows_);
     dev_.reverse(ghostVelInc_, ownedVelInc_);
     if (orphanShares_) {
       if (rotation)
@@ -2414,8 +2431,8 @@ class ParticleHalo {
     dev_.forward(owned, ghost);
     haloVelocityMUnpack(
         VelocityPhaseViews{P.velPred, P.angVelPred, P.bodyOrphan, P.bodyOrphanVPeak}, ghost,
-        baseVel_, baseAngVel_, baseOrphan_, baseOrphanPeak_, P.aVel, P.kVel, ghostVelInc_,
-        P.maxConsensus, ghostSlot_, numReal_, numGhost_, orphanShares_);
+        velocityBaselines(), P.aVel, P.kVel, ghostVelInc_, P.maxConsensus, ghostSlot_, numReal_,
+        numGhost_, orphanShares_);
   }
   /// MApply, forward, MUnpack of one position reconciliation, payload S.
   template <class S>
@@ -2614,6 +2631,10 @@ class ParticleHalo {
   }
 
  private:
+  // The ghosts' velocity-phase baselines (topology ghost order), as one VelocityPhaseViews.
+  VelocityPhaseViews velocityBaselines() const {
+    return {baseVel_, baseAngVel_, baseOrphan_, baseOrphanPeak_};
+  }
   // Canonical ghost placement: topology ghost g -> slot offset in [0, ng). The received blocks go
   // in ascending source rank (core numbers them in message-arrival order); the local periodic
   // self-ghosts [numReceived, ng) keep their place after them.
