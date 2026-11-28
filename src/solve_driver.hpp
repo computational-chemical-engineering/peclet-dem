@@ -1479,10 +1479,9 @@ inline void closeVelocityPhase(Particles& P, int nm, const Hooks& hooks,
   // Poisson bookkeeping runs once per substep on the FINAL velocity state (after every phase and
   // ghost refresh): bank this substep's kinetic compression, deduct what was returned/released.
   if (poisson)
-    updateRestitutionBank(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                          P.realIndices, P.growthRate, P.restitutionNormal, 2.0f * P.dt * gMagP,
-                          P.vn0, P.lambdaAcc, Kokkos::View<const float*, CpMem>(P.restRel),
-                          P.restBank, P.restVPeak,
+    updateRestitutionBank(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.growthRate,
+                          P.restitutionNormal, 2.0f * P.dt * gMagP, P.vn0, P.lambdaAcc,
+                          Kokkos::View<const float*, CpMem>(P.restRel), P.restBank, P.restVPeak,
                           /*dedupTwins*/ !Hooks::distributed);
   if (usePGS) {  // save the converged force network for next substep's warm start
     commitPairKeysLambda(
@@ -1588,10 +1587,10 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
       auto flags = Kokkos::subview(P.sideFlags, Kokkos::pair<int, int>(0, nm));
       Kokkos::deep_copy(flags, static_cast<unsigned char>(0));
     }
-    computeVn0(P.manifolds, nm, P.velPred, P.angVelPred, P.realIndices, P.growthRate, P.vn0, P.vt0,
+    computeVn0(P.manifolds, nm, P.bodyPred(), P.realIndices, P.growthRate, P.vn0, P.vt0,
                /*dedupTwins*/ !Hooks::distributed);
-    warmStartApply(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                   P.realIndices, P.lambdaAcc, P.lambdaT, /*dedupTwins*/ !Hooks::distributed);
+    warmStartApply(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.lambdaAcc,
+                   P.lambdaT, /*dedupTwins*/ !Hooks::distributed);
     // The warm impulses just moved every owned AND ghost body: the opening (§13.3 step 5)
     // reconciles them raw (known impulses), makes the global k_vel / k_pos and forwards the
     // owners' state, balance and k, so the first sweep reads a consistent ghost state. (An

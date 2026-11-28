@@ -562,13 +562,12 @@ inline int colorManifoldsIncremental(
 /// the resting threshold), so fresh binary impacts reproduce the one-shot impulse exactly.
 
 /// Pre-solve approach velocity per manifold (the restitution bias), measured BEFORE the warm-start
-/// application. Same kinematics as the sweep kernel.
+/// application. Same kinematics as the sweep kernel. Reads `pred` (velPred, angVelPred).
 inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                       Kokkos::View<const float* [3], CpMem> velPred,
-                       Kokkos::View<const float* [3], CpMem> angVelPred,
-                       Kokkos::View<const int*, CpMem> realIdx, float growthRate,
-                       Kokkos::View<float*, CpMem> vn0, Kokkos::View<float* [3], CpMem> vt0,
-                       bool dedupTwins = true) {
+                       const BodyPred& pred, Kokkos::View<const int*, CpMem> realIdx,
+                       float growthRate, Kokkos::View<float*, CpMem> vn0,
+                       Kokkos::View<float* [3], CpMem> vt0, bool dedupTwins = true) {
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
@@ -633,15 +632,20 @@ inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numM
 ///    actually transmitted; a per-substep kinetic gate would miss the co-moving compression
 ///    plateau where vn0 ~ 0), minus the separation already delivered (pR — so a clean one-substep
 ///    binary impact nets exactly 0), minus what the sweep's release channel injected (restRel).
-inline void updateRestitutionBank(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> invInertia,
-    Kokkos::View<const float* [4], CpMem> quat, Kokkos::View<const float* [3], CpMem> velPred,
-    Kokkos::View<const float* [3], CpMem> angVelPred, Kokkos::View<const int*, CpMem> realIdx,
-    float growthRate, float restitutionNormal, float restVelThreshold,
-    Kokkos::View<const float*, CpMem> vn0, Kokkos::View<const float*, CpMem> lambdaAcc,
-    Kokkos::View<const float*, CpMem> restRel, Kokkos::View<float*, CpMem> restBank,
-    Kokkos::View<float*, CpMem> restVPeak, bool dedupTwins = true) {
+/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred).
+inline void updateRestitutionBank(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
+                                  const BodyState& bodies, const BodyPred& pred,
+                                  Kokkos::View<const int*, CpMem> realIdx, float growthRate,
+                                  float restitutionNormal, float restVelThreshold,
+                                  Kokkos::View<const float*, CpMem> vn0,
+                                  Kokkos::View<const float*, CpMem> lambdaAcc,
+                                  Kokkos::View<const float*, CpMem> restRel,
+                                  Kokkos::View<float*, CpMem> restBank,
+                                  Kokkos::View<float*, CpMem> restVPeak, bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::genInvMass;
   using detail::ld3;
   CpExec space;
@@ -899,15 +903,16 @@ inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
 }
 
 /// Apply the warm-start impulses up front (order-independent: fixed impulses, atomic adds).
+/// Reads `bodies` (invMass, invInertia, quat); updates `pred` (velPred, angVelPred) in place.
 inline void warmStartApply(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                           Kokkos::View<const float*, CpMem> invMass,
-                           Kokkos::View<const float* [3], CpMem> invInertia,
-                           Kokkos::View<const float* [4], CpMem> quat,
-                           Kokkos::View<float* [3], CpMem> velPred,
-                           Kokkos::View<float* [3], CpMem> angVelPred,
+                           const BodyState& bodies, const BodyPred& pred,
                            Kokkos::View<const int*, CpMem> realIdx,
                            Kokkos::View<const float*, CpMem> warmP,
                            Kokkos::View<float* [3], CpMem> warmT, bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
