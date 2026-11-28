@@ -144,8 +144,9 @@ int main(int argc, char** argv) {
       }
       Kokkos::deep_copy(dQuat, h);
     }
-    solveContactFriction(dC, M, dIM, dInvI, dQuat, dVel, dAng, dReal, dPF, frictionDynamic, dDV,
-                         dDW);
+    solveContactFriction(dC, M, BodyState{.quat = dQuat, .invMass = dIM, .invInertia = dInvI},
+                         BodyPred{.velPred = dVel, .angVelPred = dAng}, dReal, dPF, frictionDynamic,
+                         BodyDelta{.deltaVel = dDV, .deltaAngVel = dDW});
 
     std::vector<float> gln(M), gpx(N), gpy(N), gdv(3 * N), gdw(3 * N);
     {
@@ -403,7 +404,9 @@ int main(int argc, char** argv) {
       Kokkos::deep_copy(dR, hR);
       Kokkos::deep_copy(dPF, hPF);
     }
-    solveContactFriction(dC, 1, dIM, dII, dQ, dV, dW, dR, dPF, 0.5f, dDV, dDW);
+    solveContactFriction(dC, 1, BodyState{.quat = dQ, .invMass = dIM, .invInertia = dII},
+                         BodyPred{.velPred = dV, .angVelPred = dW}, dR, dPF, 0.5f,
+                         BodyDelta{.deltaVel = dDV, .deltaAngVel = dDW});
     auto hDV = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), dDV);
     auto hDW = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), dDW);
     // Host, double: R of the float quaternion the kernel read, I_world = R diag(1/invI) R^T.
