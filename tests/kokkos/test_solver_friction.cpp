@@ -130,8 +130,10 @@ int main(int argc, char** argv) {
     Kokkos::View<float* [3], CpMem> dDV("dv", N), dDW("dw", N);
 
     // --- device sequence ---
-    computePlaneLoad(dC, M, dIM, dInvI, dVel, dAng, dPF);
-    accumulateNormalImpulse(dC, M, dIM, dInvI, dVel, dAng, dReal, growthRate);
+    const BodyState bodies{.invMass = dIM, .invInertia = dInvI};
+    const BodyPred pred{.velPred = dVel, .angVelPred = dAng};
+    computePlaneLoad(dC, M, bodies, pred, dPF);
+    accumulateNormalImpulse(dC, M, bodies, pred, dReal, growthRate);
     countFrictionContacts(dC, M, dReal, dPF);
     // Identity orientations: the world inverse inertia R diag(invI) R^T is diag(invI), so the
     // serial reference below (body frame = world frame) stays exact for anisotropic inertia.
