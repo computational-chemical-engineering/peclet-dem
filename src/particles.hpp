@@ -113,6 +113,7 @@ struct Particles {
     return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
   }
   PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
+  ColorScratch colorScratch() const { return {bodyWinner, bodyColorMask}; }
   SleepState sleepState() const {
     return {asleep, sleepCounter, sleepMovingWall, sleepCurCount, sleepPrevCount};
   }

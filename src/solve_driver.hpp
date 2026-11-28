@@ -372,20 +372,20 @@ inline int colorVelocityPhase(Particles& P, int nm, int nBodies, bool usePersist
   if (incrColor) {
     // A substep coloured through hub copies carried per-COPY colours: recolour in full.
     bool didFull = (P.prevPairCount <= 0) || P.velCopiesLastSubstep;
-    numColors = colorManifoldsIncremental(
-        P.manifolds, nm, P.realIndices, nBodies, P.prevManifoldColors(), P.manifoldColor,
-        P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ didFull, mSleep);
+    numColors = colorManifoldsIncremental(P.manifolds, nm, P.realIndices, nBodies,
+                                          P.prevManifoldColors(), P.manifoldColor, P.colorScratch(),
+                                          velLeftover, /*forceFull*/ didFull, mSleep);
     if (!didFull && P.velLastFullColors > 0 && numColors > (P.velLastFullColors * 13) / 10) {
       numColors = colorManifoldsIncremental(
           P.manifolds, nm, P.realIndices, nBodies, P.prevManifoldColors(), P.manifoldColor,
-          P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ true, mSleep);
+          P.colorScratch(), velLeftover, /*forceFull*/ true, mSleep);
       didFull = true;
     }
     if (didFull)
       P.velLastFullColors = numColors;
   } else {
     numColors = colorManifolds(P.manifolds, nm, P.realIndices, nBodies, P.manifoldColor,
-                               P.bodyWinner, P.bodyColorMask, velLeftover, mSleep, {},
+                               P.colorScratch(), velLeftover, mSleep, {},
                                /*dedupTwins*/ !Hooks::distributed);
   }
   if (velLeftover > 0 && nm > 0) {
@@ -400,7 +400,7 @@ inline int colorVelocityPhase(Particles& P, int nm, int nBodies, bool usePersist
     growCopySlots(P, slotBase, vcs.nCopies);
     const SlotOverride ovColor{vcs.slotA, vcs.slotB, {}, 1.0f};
     numColors = colorManifolds(P.manifolds, nm, P.realIndices, nBodies, P.manifoldColor,
-                               P.bodyWinner, P.bodyColorMask, velLeftover, mSleep, ovColor,
+                               P.colorScratch(), velLeftover, mSleep, ovColor,
                                /*dedupTwins*/ !Hooks::distributed, slotBase + vcs.nCopies);
     if (incrColor)
       P.velLastFullColors = numColors;
@@ -446,19 +446,18 @@ inline int colorPositionPhase(Particles& P, int nc, int nm, bool usePersistPre, 
     posDidFull = (P.posPrevContactCount <= 0);
     numPosColors = colorContactsIncremental(
         P.contacts, numPosUnits, P.numParticles, P.prevContactColors(), P.unitColor, P.contactKeys,
-        P.bodyWinner, P.bodyColorMask, posLeftover, /*forceFull*/ posDidFull, cSleep, posUnits);
+        P.colorScratch(), posLeftover, /*forceFull*/ posDidFull, cSleep, posUnits);
     if (!posDidFull && P.posLastFullColors > 0 && numPosColors > (P.posLastFullColors * 13) / 10) {
-      numPosColors =
-          colorContactsIncremental(P.contacts, numPosUnits, P.numParticles, P.prevContactColors(),
-                                   P.unitColor, P.contactKeys, P.bodyWinner, P.bodyColorMask,
-                                   posLeftover, /*forceFull*/ true, cSleep, posUnits);
+      numPosColors = colorContactsIncremental(
+          P.contacts, numPosUnits, P.numParticles, P.prevContactColors(), P.unitColor,
+          P.contactKeys, P.colorScratch(), posLeftover, /*forceFull*/ true, cSleep, posUnits);
       posDidFull = true;
     }
     if (posDidFull)
       P.posLastFullColors = numPosColors;
   } else {
-    numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor, P.bodyWinner,
-                                 P.bodyColorMask, posLeftover, cSleep, posUnits);
+    numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor,
+                                 P.colorScratch(), posLeftover, cSleep, posUnits);
   }
   // Position vertices are raw slots. demStep's periodic images are local copies of their body
   // (§WO-4 item 2): they join its fold group, which needs the per-slot degree even without hubs.
@@ -477,9 +476,9 @@ inline int colorPositionPhase(Particles& P, int nc, int nm, bool usePersistPre, 
       buildHubCopies(edgeA, edgeB, numPosUnits, P.numParticles, slotBase, P.vertexDegree, pcs);
       growCopySlots(P, slotBase, pcs.nCopies);
       const SlotOverride ovColor{pcs.slotA, pcs.slotB, {}, 1.0f};
-      numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor,
-                                   P.bodyWinner, P.bodyColorMask, posLeftover, cSleep, posUnits,
-                                   ovColor, slotBase + pcs.nCopies);
+      numPosColors =
+          colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor, P.colorScratch(),
+                        posLeftover, cSleep, posUnits, ovColor, slotBase + pcs.nCopies);
       if (incrPosColor) {
         posDidFull = true;
         P.posLastFullColors = numPosColors;

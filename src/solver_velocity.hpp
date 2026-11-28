@@ -380,14 +380,11 @@ struct ManifoldEdges {
 /// across the velocity sweeps. Returns the number of colours used (0 if no active manifolds).
 inline int colorManifolds(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
                           Kokkos::View<const int*, CpMem> realIdx, int numReal,
-                          Kokkos::View<int*, CpMem> mColor,
-                          Kokkos::View<long long*, CpMem> bodyWinner,
-                          Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover,
-                          Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                          Kokkos::View<int*, CpMem> mColor, const ColorScratch& scratch,
+                          int& leftover, Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
                           SlotOverride ov = {}, bool dedupTwins = true, int vertexSpan = 0) {
   const ManifoldEdges edges{manifolds, realIdx, sleepMask, ov, sleepMask.extent(0) > 0, dedupTwins};
-  return colorEdges(edges, numManifolds, numReal, vertexSpan, mColor, bodyWinner, bodyMask,
-                    leftover);
+  return colorEdges(edges, numManifolds, numReal, vertexSpan, mColor, scratch, leftover);
 }
 
 /// Incremental (warm-started) manifold colouring for the single-GPU PGS path. Carry each surviving
@@ -406,15 +403,18 @@ inline int colorManifolds(Kokkos::View<const ManifoldC*, CpMem> manifolds, int n
 /// bypasses the carry entirely (fresh substep / colour-count-creep recompaction) — identical output
 /// to colorManifolds. Single-GPU only: under MPI migration a carried colour can cross into a
 /// neighbourhood it never arbitrated against, so the distributed path keeps the full recolour.
-inline int colorManifoldsIncremental(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const int*, CpMem> realIdx, int numReal, const CarriedColors& carried,
-    Kokkos::View<int*, CpMem> mColor, Kokkos::View<long long*, CpMem> bodyWinner,
-    Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover, bool forceFull,
-    Kokkos::View<const unsigned char*, CpMem> sleepMask = {}, bool dedupTwins = true) {
+inline int colorManifoldsIncremental(Kokkos::View<const ManifoldC*, CpMem> manifolds,
+                                     int numManifolds, Kokkos::View<const int*, CpMem> realIdx,
+                                     int numReal, const CarriedColors& carried,
+                                     Kokkos::View<int*, CpMem> mColor, const ColorScratch& scratch,
+                                     int& leftover, bool forceFull,
+                                     Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                                     bool dedupTwins = true) {
   const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
   const Kokkos::View<const int*, CpMem> prevColor = carried.color;
   const int prevCount = carried.count;
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   leftover = 0;
   CpExec space;
   if (numManifolds <= 0 || numReal <= 0)

@@ -209,13 +209,11 @@ struct UnitEdges {
 /// contact's (bodyA, bodyB) with key colorKey(leader). A one-point unit is exactly today's edge.
 inline int colorContacts(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
                          int numBodies, Kokkos::View<int*, CpMem> cColor,
-                         Kokkos::View<long long*, CpMem> bodyWinner,
-                         Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover,
+                         const ColorScratch& scratch, int& leftover,
                          Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
                          PosUnits units = {}, SlotOverride ov = {}, int vertexSpan = 0) {
   const UnitEdges edges{contacts, sleepMask, units, ov, sleepMask.extent(0) > 0};
-  return colorEdges(edges, numContacts, numBodies, vertexSpan, cColor, bodyWinner, bodyMask,
-                    leftover);
+  return colorEdges(edges, numContacts, numBodies, vertexSpan, cColor, scratch, leftover);
 }
 
 /// Incremental (warm-started) contact colouring for the single-GPU PGS position solve. Twin of
@@ -227,15 +225,18 @@ inline int colorContacts(Kokkos::View<const ContactC*, CpMem> contacts, int numC
 /// a full recolour that substep) — the sphere / non-periodic bed hits the fast path, everything
 /// else stays correct by falling back. `forceFull` bypasses the carry. keysOut holds this substep's
 /// contact keys for the subsequent commit. Returns the number of colours used.
-inline int colorContactsIncremental(
-    Kokkos::View<const ContactC*, CpMem> contacts, int numContacts, int numBodies,
-    const CarriedColors& carried, Kokkos::View<int*, CpMem> cColor,
-    Kokkos::View<unsigned long long*, CpMem> keysOut, Kokkos::View<long long*, CpMem> bodyWinner,
-    Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover, bool forceFull,
-    Kokkos::View<const unsigned char*, CpMem> sleepMask = {}, PosUnits units = {}) {
+inline int colorContactsIncremental(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                                    int numBodies, const CarriedColors& carried,
+                                    Kokkos::View<int*, CpMem> cColor,
+                                    Kokkos::View<unsigned long long*, CpMem> keysOut,
+                                    const ColorScratch& scratch, int& leftover, bool forceFull,
+                                    Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                                    PosUnits units = {}) {
   const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
   const Kokkos::View<const int*, CpMem> prevColor = carried.color;
   const int prevCount = carried.count;
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   leftover = 0;
   CpExec space;
   if (numContacts <= 0 || numBodies <= 0)

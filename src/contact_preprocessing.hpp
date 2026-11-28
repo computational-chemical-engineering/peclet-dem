@@ -81,6 +81,13 @@ struct SleepState {
   Kokkos::View<int*, CpMem> sleepPrevCount;
 };
 
+/// Per-vertex scratch of the Jones-Plassmann colourings: the round's winning edge key and the
+/// committed-colour bitmask (Particles::colorScratch()).
+struct ColorScratch {
+  Kokkos::View<long long*, CpMem> bodyWinner;
+  Kokkos::View<std::uint64_t*, CpMem> bodyColorMask;
+};
+
 /// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
 /// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
 /// key-sorted copy (Particles::prevPairLedger()).
@@ -565,8 +572,9 @@ struct ColorLabels {
 /// no-copy span numVertices).
 template <class EdgeAccessor>
 int colorEdges(const EdgeAccessor& edges, int numEdges, int numVertices, int vertexSpan,
-               Kokkos::View<int*, CpMem> color, Kokkos::View<long long*, CpMem> bodyWinner,
-               Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover) {
+               Kokkos::View<int*, CpMem> color, const ColorScratch& scratch, int& leftover) {
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   constexpr ColorLabels labels = EdgeAccessor::labels();
   leftover = 0;
   CpExec space;
