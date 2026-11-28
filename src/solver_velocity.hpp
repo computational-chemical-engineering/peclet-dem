@@ -861,15 +861,17 @@ inline std::tuple<double, float, int> restBankStats(Kokkos::View<const float*, C
 /// to the floor), so the correct per-substep impulse is only the ~m g dt refill, accumulated from
 /// zero -- warm-applying last substep's chain impulse one-sidedly would inject the whole column
 /// weight as upward velocity (measured: instant crush + churn from the inconsistent ledger).
+/// `shock`: the persistence flags, predicted positions, gravity direction and grounded levels.
 inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                             Kokkos::View<const int*, CpMem> realIdx,
-                             Kokkos::View<const unsigned char*, CpMem> persistent,
-                             Kokkos::View<const unsigned char*, CpMem> grounded,
-                             Kokkos::View<const float* [3], CpMem> posPred,
-                             Kokkos::View<const float* [3], CpMem> velPred, F3 gHat, float riseThr,
+                             Kokkos::View<const int*, CpMem> realIdx, const ShockPropagation& shock,
+                             Kokkos::View<const float* [3], CpMem> velPred, float riseThr,
                              Kokkos::View<unsigned char*, CpMem> sideFlag,
                              Kokkos::View<const float*, CpMem> vn0, float approachThr,
                              bool dedupTwins = true) {
+  const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent,
+                                                  grounded = shock.grounded;
+  const Kokkos::View<const float* [3], CpMem> posPred = shock.posPred;
+  const F3 gHat = shock.gHat;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
