@@ -154,8 +154,7 @@ int main(int argc, char** argv) {
       applyVelocityAndPredictPosition(P.numParticles, P.bodyState(), P.bodyPred(), P.dt);
 
       // 8. position solve (one iteration): project + Jacobi count-average.
-      solvePosition(P.contacts, nc, P.invMass, P.posPred, P.quatPred, P.quat, P.invInertia,
-                    P.deltaPos, P.deltaQuat, P.constraintCounts, P.maxOverlap);
+      solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap);
       applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel,
                    P.constraintCounts);
 

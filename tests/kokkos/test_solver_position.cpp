@@ -162,7 +162,10 @@ int main(int argc, char** argv) {
     Kokkos::View<int*, CpMem> dCount("cnt", N);
     Kokkos::View<float, CpMem> dMaxOv("mo");
 
-    solvePosition(dC, M, dIM, dPos, dQp, dQs, dInvI, dDpos, dDquat, dCount, dMaxOv);
+    solvePosition(dC, M, BodyState{.quat = dQs, .invMass = dIM, .invInertia = dInvI},
+                  BodyPred{.posPred = dPos, .quatPred = dQp},
+                  BodyDelta{.deltaPos = dDpos, .deltaQuat = dDquat, .constraintCounts = dCount},
+                  dMaxOv);
 
     std::vector<float> gdp(3 * N), gdq(4 * N);
     std::vector<int> gcn(N);
