@@ -196,8 +196,7 @@ inline void demStep(Particles& P) {
   // calculate_capacity). Without it a Simulation(numReal) leaves capacity==numReal, so every ghost
   // overflows P.capacity in generateGhosts and cross-boundary contacts are never detected.
   P.ensureCapacity(calculateGhostCapacity(P.numReal, P.domain, ghostBand));
-  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.pos, P.invMass, P.posPred, P.vel,
-                 P.velPred, P.quat, P.quatPred, P.angVel, P.angVelPred, P.scale, P.shapeId,
+  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.bodyState(), P.bodyPred(),
                  P.realIndices, P.topGhost, P.gid, P.materialId);
   P.numParticles = readInt(P.topGhost);
   if (P.numParticles > P.numReal) {
@@ -300,8 +299,7 @@ inline float computeOverlaps(Particles& P) {
   // Match demStep: ensure ghost-boundary-layer headroom so cross-boundary overlaps are counted (a
   // Simulation(numReal) otherwise has capacity==numReal and every ghost overflows). See demStep.
   P.ensureCapacity(calculateGhostCapacity(P.numReal, P.domain, ghostBand));
-  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.pos, P.invMass, P.posPred, P.vel,
-                 P.velPred, P.quat, P.quatPred, P.angVel, P.angVelPred, P.scale, P.shapeId,
+  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.bodyState(), P.bodyPred(),
                  P.realIndices, P.topGhost, P.gid, P.materialId);
   P.numParticles = readInt(P.topGhost);
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numParticles);

@@ -40,12 +40,18 @@ inline int calculateGhostCapacity(int nReal, Domain dom, float skin) {
 
 /// Generate periodic ghosts for particles [0,numReal). topGhost must be pre-seeded to numReal (the
 /// first free slot); on return it holds the total particle count. Slots beyond `capacity` are
-/// dropped. `skin` is the ghost band width at each periodic face.
-inline void generateGhosts(int numReal, int capacity, Domain dom, float skin, V3 pos, Vf invMass,
-                           V3 posPred, V3 vel, V3 velPred, V4 quat, V4 quatPred, V3 angVel,
-                           V3 angVelPred, Vf scale, Vi shapeId, Vi realIndices,
+/// dropped. `skin` is the ghost band width at each periodic face. Copies `bodies` (pos, invMass,
+/// vel, quat, angVel, scale, shapeId) and `pred` (all four) into the ghost slots.
+inline void generateGhosts(int numReal, int capacity, Domain dom, float skin,
+                           const BodyState& bodies, const BodyPred& pred, Vi realIndices,
                            Kokkos::View<int, CpMem> topGhost, Vi gid = Vi{},
                            Kokkos::View<unsigned char*, CpMem> materialId = {}) {
+  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel;
+  const Vf invMass = bodies.invMass, scale = bodies.scale;
+  const V4 quat = bodies.quat;
+  const Vi shapeId = bodies.shapeId;
+  const V3 posPred = pred.posPred, velPred = pred.velPred, angVelPred = pred.angVelPred;
+  const V4 quatPred = pred.quatPred;
   using detail::st3;
   using detail::st4;
   CpExec space;
