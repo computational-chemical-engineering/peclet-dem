@@ -280,9 +280,8 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
 
   // 1. Predict velocity on the owned set (no ghosts yet -> numParticles == numReal).
   P.numParticles = P.numReal;
-  predictVelocity(P.numReal, P.pos, P.invMass, P.vel, P.quat, P.angVel, P.invInertia, P.posPred,
-                  P.quatPred, P.velPred, P.angVelPred, P.deltaPos, P.deltaQuat, P.deltaVel,
-                  P.deltaAngVel, P.constraintCounts, P.gravity, P.dt, P.extForce, P.extTorque);
+  predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
+                  P.extForce, P.extTorque);
 
   // 2. Gather ghosts (real mass) from owners over the halo: full state -- including gid,
   //    materialId and the warm grounded level -- into the ghost slots; sets

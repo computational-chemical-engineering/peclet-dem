@@ -160,9 +160,8 @@ inline void demStep(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
 
-  predictVelocity(P.numReal, P.pos, P.invMass, P.vel, P.quat, P.angVel, P.invInertia, P.posPred,
-                  P.quatPred, P.velPred, P.angVelPred, P.deltaPos, P.deltaQuat, P.deltaVel,
-                  P.deltaAngVel, P.constraintCounts, P.gravity, P.dt, P.extForce, P.extTorque);
+  predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
+                  P.extForce, P.extTorque);
 
   // Island sleeping (single-GPU statics, opt-in, gravity on, no external drag): freeze the
   // currently-asleep bodies so gravity/prediction do not move them; the wake pass + both-asleep
