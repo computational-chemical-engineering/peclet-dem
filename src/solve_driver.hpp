@@ -1224,12 +1224,12 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
                              gHat,
                              qsThr,
                              mlGates};
-  const ContactHierarchy H = buildContactHierarchy(
-      mlElig, P.realIndices, invMassCoarse, nBodies, S, P.bodyWinner, P.bodyColorMask,
-      /*excludeImmovable*/ sleepOn,
-      sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.asleep)
-              : Kokkos::View<const unsigned char*, CpMem>(),
-      mlBody);
+  const ContactHierarchy H =
+      buildContactHierarchy(mlElig, P.realIndices, invMassCoarse, nBodies, S, P.colorScratch(),
+                            /*excludeImmovable*/ sleepOn,
+                            sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.asleep)
+                                    : Kokkos::View<const unsigned char*, CpMem>(),
+                            mlBody);
   recordMultilevelHierarchy(P, nm, nBodies, H, S, velM, velCopiesOn);
   // Dense per-(level, colour) buckets, built once per hierarchy (see solver_multilevel.hpp).
   std::vector<std::vector<int>> mlOffs;
