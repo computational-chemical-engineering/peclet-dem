@@ -112,8 +112,7 @@ int main(int argc, char** argv) {
                       P.extForce, P.extTorque);
       // 2. periodic ghosts from predicted state.
       Kokkos::deep_copy(space, P.topGhost, P.numReal);
-      generateGhosts(P.numReal, P.capacity, P.domain, P.skin, P.pos, P.invMass, P.posPred, P.vel,
-                     P.velPred, P.quat, P.quatPred, P.angVel, P.angVelPred, P.scale, P.shapeId,
+      generateGhosts(P.numReal, P.capacity, P.domain, P.skin, P.bodyState(), P.bodyPred(),
                      P.realIndices, P.topGhost);
       P.numParticles = readi(P.topGhost);
       // also map real particles to themselves (so velocity/friction real-index lookups are valid).
