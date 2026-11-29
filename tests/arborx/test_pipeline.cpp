@@ -108,9 +108,8 @@ int main(int argc, char** argv) {
     const int nsteps = 5;
     for (int s = 0; s < nsteps; ++s) {
       // 1. predict velocity (gravity + gyroscopic), speculative position, clear deltas.
-      predictVelocity(P.numReal, P.pos, P.invMass, P.vel, P.quat, P.angVel, P.invInertia, P.posPred,
-                      P.quatPred, P.velPred, P.angVelPred, P.deltaPos, P.deltaQuat, P.deltaVel,
-                      P.deltaAngVel, P.constraintCounts, P.gravity, P.dt, P.extForce, P.extTorque);
+      predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
+                      P.extForce, P.extTorque);
       // 2. periodic ghosts from predicted state.
       Kokkos::deep_copy(space, P.topGhost, P.numReal);
       generateGhosts(P.numReal, P.capacity, P.domain, P.skin, P.pos, P.invMass, P.posPred, P.vel,
