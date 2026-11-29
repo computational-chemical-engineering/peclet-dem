@@ -177,10 +177,8 @@ struct HertzMindlinLaw {
                              P.hertzE,
                              P.hertzNu};
     if (hasShapes)
-      hertzShapePairForces(P.pairs, P.hertzNumPairs, P.pos, P.quat, P.vel, P.angVel, P.scale,
-                           P.shapeId, P.shapes, P.shell, P.sdfGrid, P.globalScale,
-                           P.hertzContactRadiusFrac, P.invMass, mat, dt, P.hertzXi, P.hertzSnPair,
-                           P.deltaVel, P.deltaAngVel);
+      hertzShapePairForces(P.pairs, P.hertzNumPairs, bodies(P), shapes(P, hasShapes), P.sdfGrid,
+                           mat, dt, P.hertzXi, P.hertzSnPair, P.deltaVel, P.deltaAngVel);
     else
       hertzPairForces(P.pairs, P.hertzNumPairs, bodies(P), mat, dt, P.hertzXi, P.deltaVel,
                       P.deltaAngVel, shapes(P, hasShapes));
