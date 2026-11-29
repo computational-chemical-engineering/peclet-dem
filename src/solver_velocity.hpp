@@ -635,16 +635,18 @@ inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numM
 ///    actually transmitted; a per-substep kinetic gate would miss the co-moving compression
 ///    plateau where vn0 ~ 0), minus the separation already delivered (pR — so a clean one-substep
 ///    binary impact nets exactly 0), minus what the sweep's release channel injected (restRel).
-/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred).
+/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred); reads the
+/// substep's converged normal impulses from `ledger` (lambda) and updates its restBank and
+/// restVPeak in place.
 inline void updateRestitutionBank(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
                                   const BodyState& bodies, const BodyPred& pred,
                                   Kokkos::View<const int*, CpMem> realIdx, float growthRate,
                                   float restitutionNormal, float restVelThreshold,
-                                  Kokkos::View<const float*, CpMem> vn0,
-                                  Kokkos::View<const float*, CpMem> lambdaAcc,
+                                  Kokkos::View<const float*, CpMem> vn0, const PairLedger& ledger,
                                   Kokkos::View<const float*, CpMem> restRel,
-                                  Kokkos::View<float*, CpMem> restBank,
-                                  Kokkos::View<float*, CpMem> restVPeak, bool dedupTwins = true) {
+                                  bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> lambdaAcc = ledger.lambda;
+  const Kokkos::View<float*, CpMem> restBank = ledger.restBank, restVPeak = ledger.restVPeak;
   const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
   const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
   const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;

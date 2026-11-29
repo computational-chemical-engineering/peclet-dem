@@ -223,19 +223,24 @@ inline void markPersistentManifolds(Kokkos::View<const ManifoldC*, CpMem> manifo
 /// previous substep's converged push impulse (0 for a new contact). Periodic-ghost duplicate
 /// manifolds (realA > realB twin) get key ~0 and warm 0 -- the canonical twin carries the impulse.
 /// `keyIdx`: see markPersistentManifolds (realIdx keeps the periodic-dedup role; keyIdx
-/// builds the cross-substep pair identity).
-inline void gatherWarmLambda(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const int*, CpMem> realIdx, Kokkos::View<const int*, CpMem> keyIdx,
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const float*, CpMem> prevLambda, Kokkos::View<const float* [3], CpMem> prevLambdaT,
-    Kokkos::View<const float*, CpMem> prevPosImpulse,
-    Kokkos::View<const float*, CpMem> prevRestBank, Kokkos::View<const float*, CpMem> prevRestVPeak,
-    int prevCount, Kokkos::View<unsigned long long*, CpMem> outKeys,
-    Kokkos::View<float*, CpMem> outWarm, Kokkos::View<float* [3], CpMem> outWarmT,
-    Kokkos::View<float*, CpMem> outPosImpulse, Kokkos::View<float*, CpMem> outRestBank,
-    Kokkos::View<float*, CpMem> outRestVPeak, Kokkos::View<unsigned char*, CpMem> outMatched = {},
-    bool dedupTwins = true) {
+/// builds the cross-substep pair identity). Reads the previous substep's key-sorted ledger `prev`
+/// (prevCount rows) and writes this substep's ledger `out`, one row per manifold.
+inline void gatherWarmLambda(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
+                             Kokkos::View<const int*, CpMem> realIdx,
+                             Kokkos::View<const int*, CpMem> keyIdx, const PairLedger& prev,
+                             Kokkos::View<const float*, CpMem> prevPosImpulse, int prevCount,
+                             const PairLedger& out, Kokkos::View<float*, CpMem> outPosImpulse,
+                             Kokkos::View<unsigned char*, CpMem> outMatched = {},
+                             bool dedupTwins = true) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = prev.keys;
+  const Kokkos::View<const float*, CpMem> prevLambda = prev.lambda;
+  const Kokkos::View<const float* [3], CpMem> prevLambdaT = prev.lambdaT;
+  const Kokkos::View<const float*, CpMem> prevRestBank = prev.restBank,
+                                          prevRestVPeak = prev.restVPeak;
+  const Kokkos::View<unsigned long long*, CpMem> outKeys = out.keys;
+  const Kokkos::View<float*, CpMem> outWarm = out.lambda;
+  const Kokkos::View<float* [3], CpMem> outWarmT = out.lambdaT;
+  const Kokkos::View<float*, CpMem> outRestBank = out.restBank, outRestVPeak = out.restVPeak;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::gather_warm", Kokkos::RangePolicy<CpExec>(space, 0, numManifolds),

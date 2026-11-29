@@ -1473,8 +1473,8 @@ inline void closeVelocityPhase(Particles& P, int nm, const Hooks& hooks,
   // ghost refresh): bank this substep's kinetic compression, deduct what was returned/released.
   if (poisson)
     updateRestitutionBank(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.growthRate,
-                          P.restitutionNormal, 2.0f * P.dt * gMagP, P.vn0, P.lambdaAcc,
-                          Kokkos::View<const float*, CpMem>(P.restRel), P.restBank, P.restVPeak,
+                          P.restitutionNormal, 2.0f * P.dt * gMagP, P.vn0, P.pairLedger(),
+                          Kokkos::View<const float*, CpMem>(P.restRel),
                           /*dedupTwins*/ !Hooks::distributed);
   if (usePGS) {  // save the converged force network for next substep's warm start
     commitPairKeysLambda(P.pairLedger(), P.prevPairLedger(), P.commitPerm, nm,
@@ -1519,10 +1519,9 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
       auto mt = Kokkos::subview(P.prevMatched, Kokkos::pair<int, int>(0, P.prevPairCount));
       Kokkos::deep_copy(mt, static_cast<unsigned char>(0));
     }
-    gatherWarmLambda(P.manifolds, nmVisible, P.realIndices, keyIdx, P.prevPairKeys, P.prevLambda,
-                     P.prevLambdaT, P.prevPosImpulse, P.prevRestBank, P.prevRestVPeak,
-                     P.prevPairCount, P.pairKeys, P.lambdaAcc, P.lambdaT, P.posImpulse, P.restBank,
-                     P.restVPeak, poisson ? P.prevMatched : Kokkos::View<unsigned char*, CpMem>(),
+    gatherWarmLambda(P.manifolds, nmVisible, P.realIndices, keyIdx, P.prevPairLedger(),
+                     P.prevPosImpulse, P.prevPairCount, P.pairLedger(), P.posImpulse,
+                     poisson ? P.prevMatched : Kokkos::View<unsigned char*, CpMem>(),
                      /*dedupTwins*/ !Hooks::distributed);
     if (poisson) {
       {  // per-substep release accumulator starts from zero every substep
