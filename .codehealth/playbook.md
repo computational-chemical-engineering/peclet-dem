@@ -38,6 +38,28 @@ Gate: `PECLET_SUITE=<suite> codehealth gate`; bitwise = `state_hash` on the host
 Evidence from `codehealth stats` over dem-s1..s8 (38 records, 2026-11-15):
 - extract-kernel-phase: 12 tries, 11 accepted, 1 gate-fail (build_host); mean drop 7.4, 32 % relocated. Hint: promote.
 - launch-params-struct: 5/5 accepted, mean drop 14.2, 0 % relocated (S2; S8 hertzWallForces 24 -> 9 params, solveVelocityColoredGS 20 -> 8). Hint: promote.
+  dem-s10 (WO-42, 2026-11-28/29, `runs/dem-s10.jsonl`): 19 tries, 18 accepted, 1 gate-fail (step 3, a
+  default-budget G-fma miss, re-applied as step 5 under the 11-29 rule); mean drop 7.5, 0 % relocated. Params
+  debt over the WO-42 targets 616 -> 458, debt 1260.7 -> 1100.8, brains 3 -> 3. One vocabulary, Views by value,
+  accessors on Particles: `BodyState`/`BodyPred`/`BodyDelta`, `PairLedger`, `CarriedColors` (the incremental
+  colourings' key-sorted ledger), `ColorScratch` (bodyWinner/bodyColorMask), `SleepState`; plus the existing
+  `VelocitySweepBodies`, `PoissonBankViews`, `ShockPropagation`, `HertzBodies`/`HertzShapes`,
+  `VelocityPhaseViews`, `GhostRange`, and `MlManifoldViews` (the coarse sweep's manifold side, next to
+  `MlBodyViews`). Every step: bitwise state_hash and G-branch; SASS S0 only (a launcher with several kernels
+  renames them all: they match as a multiset of identical bodies, unmatched 0). G-fma is judged at
+  `--param=inline-unit-growth=400` on both sides (Desk dem-gfma-rule A): at GCC's default budget 7 of the 19
+  tries flipped 2-4 of the 9 cases through TU-wide inlining in dem_bindings.cpp although no XPBD code changed;
+  the raised budget gave 9/9 on every step.
+  **When not (cpp@1, tool 0.4.0):** lizard names every `Kokkos::View<...> x` parameter `Kokkos`, so the captures
+  metric counts a View parameter 0 times and the same View unpacked to a local once. Unpacking a kernel whose
+  true capture count exceeds 12 raises zone-K debt and the ratchet refuses it (solveVelocity captures 12 -> 16,
+  K 167.7 -> 169.7; hertzShapePairForces K +1.5). Left for that reason: solveVelocity, solveVelocityColoredGS,
+  updateRestitutionBank, hertzShapePairForces, hertzPairForces/hertzWallForces (rest), gatherWarmLambda,
+  detectContacts/WallSdf/Boundary, predictVelocity, generateGhosts, generateSdf, colorMlLevelManifolds,
+  markCopySeeds, foldCopies, haloPackGather/UnpackGather, haloVelocityM*, haloPackOpeningIncrement. Run the
+  ratchet (it reads the working tree) before building a step. Also left: launchers whose remaining parameters
+  form no group of the vocabulary (a one-function bundle is the recipe's "when not"), `__global__`/`__device__`
+  kernel signatures, and anything reachable from dem_bindings.cpp.
 - host-state-owner: 6/6 accepted (S7 B1–B6), mean drop 10.5, 0 % relocated; demSolveContacts 87.7 -> 21.2, out of brain.
 - device-helper-extraction: 3 tries, 2 accepted, 1 review-reject (G-sass: `hertzWallModuli` turned 4 IMAD.WIDE into IMAD.WIDE.U32); mean drop 2.3.
 - device-split-solveone (S7 A1–A3, logged under that id): 3/3 landed, mean drop 13.8; the A2/A3/A4 seams that failed G-fma were not committed (see anti-patterns).

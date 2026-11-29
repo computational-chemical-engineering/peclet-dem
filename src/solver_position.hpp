@@ -52,17 +52,21 @@ inline void countPositionJacobi(Kokkos::View<const ContactC*, CpMem> contacts, i
 /// averages the sum by 1/count -- the pre-framework count-averaged Jacobi, kept ONLY for the kernel
 /// unit test against its serial reference; no production path calls it (the colour-saturation
 /// fallbacks were deleted with complete colouring, docs/contact_solve_framework.md §4.2 / §12 S3).
-inline void solvePosition(
-    Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> posPred,
-    Kokkos::View<const float* [4], CpMem> quatPred,
-    Kokkos::View<const float* [4], CpMem> quatStatic,
-    Kokkos::View<const float* [3], CpMem> invInertia, Kokkos::View<float* [3], CpMem> deltaPos,
-    Kokkos::View<float* [4], CpMem> deltaQuat, Kokkos::View<int*, CpMem> constraintCounts,
-    Kokkos::View<float, CpMem> maxOverlap, Kokkos::View<const int*, CpMem> onlyColor = {},
-    int colorFilter = 0, bool massSplit = false) {
-  (void)invInertia;  // translation-only diagonal (below); kept in the signature for the callers
-  (void)deltaQuat;   // never written: the rotation was never applied (applyUpdates)
+/// Reads `bodies` (invMass, and quat as the static orientation) and `pred` (posPred, quatPred);
+/// accumulates into `delta` (deltaPos, constraintCounts). Translation-only diagonal (below): the
+/// inertia is not read, and deltaQuat is never written (the rotation was never applied,
+/// applyUpdates).
+inline void solvePosition(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                          const BodyState& bodies, const BodyPred& pred, const BodyDelta& delta,
+                          Kokkos::View<float, CpMem> maxOverlap,
+                          Kokkos::View<const int*, CpMem> onlyColor = {}, int colorFilter = 0,
+                          bool massSplit = false) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> posPred = pred.posPred;
+  const Kokkos::View<const float* [4], CpMem> quatPred = pred.quatPred;
+  const Kokkos::View<const float* [4], CpMem> quatStatic = bodies.quat;
+  const Kokkos::View<float* [3], CpMem> deltaPos = delta.deltaPos;
+  const Kokkos::View<int*, CpMem> constraintCounts = delta.constraintCounts;
   CpExec space;
   const bool filt = onlyColor.extent(0) > 0;
   Kokkos::parallel_for(
@@ -205,13 +209,11 @@ struct UnitEdges {
 /// contact's (bodyA, bodyB) with key colorKey(leader). A one-point unit is exactly today's edge.
 inline int colorContacts(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
                          int numBodies, Kokkos::View<int*, CpMem> cColor,
-                         Kokkos::View<long long*, CpMem> bodyWinner,
-                         Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover,
+                         const ColorScratch& scratch, int& leftover,
                          Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
                          PosUnits units = {}, SlotOverride ov = {}, int vertexSpan = 0) {
   const UnitEdges edges{contacts, sleepMask, units, ov, sleepMask.extent(0) > 0};
-  return colorEdges(edges, numContacts, numBodies, vertexSpan, cColor, bodyWinner, bodyMask,
-                    leftover);
+  return colorEdges(edges, numContacts, numBodies, vertexSpan, cColor, scratch, leftover);
 }
 
 /// Incremental (warm-started) contact colouring for the single-GPU PGS position solve. Twin of
@@ -223,13 +225,18 @@ inline int colorContacts(Kokkos::View<const ContactC*, CpMem> contacts, int numC
 /// a full recolour that substep) — the sphere / non-periodic bed hits the fast path, everything
 /// else stays correct by falling back. `forceFull` bypasses the carry. keysOut holds this substep's
 /// contact keys for the subsequent commit. Returns the number of colours used.
-inline int colorContactsIncremental(
-    Kokkos::View<const ContactC*, CpMem> contacts, int numContacts, int numBodies,
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const int*, CpMem> prevColor, int prevCount, Kokkos::View<int*, CpMem> cColor,
-    Kokkos::View<unsigned long long*, CpMem> keysOut, Kokkos::View<long long*, CpMem> bodyWinner,
-    Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover, bool forceFull,
-    Kokkos::View<const unsigned char*, CpMem> sleepMask = {}, PosUnits units = {}) {
+inline int colorContactsIncremental(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                                    int numBodies, const CarriedColors& carried,
+                                    Kokkos::View<int*, CpMem> cColor,
+                                    Kokkos::View<unsigned long long*, CpMem> keysOut,
+                                    const ColorScratch& scratch, int& leftover, bool forceFull,
+                                    Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                                    PosUnits units = {}) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
+  const Kokkos::View<const int*, CpMem> prevColor = carried.color;
+  const int prevCount = carried.count;
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   leftover = 0;
   CpExec space;
   if (numContacts <= 0 || numBodies <= 0)

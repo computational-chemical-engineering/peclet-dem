@@ -145,6 +145,22 @@ inline void hertzCommitHistory(Particles& P) {
 /// state: Mindlin shear history xi (+ lagged patch stiffness snPair, reset at rebuild); per-
 /// (particle, wall) state: xiWall/snWall.
 struct HertzMindlinLaw {
+  /// The body state a Hertz contact reads.
+  static HertzBodies bodies(const Particles& P) {
+    return HertzBodies{
+        .pos = P.pos, .vel = P.vel, .angVel = P.angVel, .rad = P.rad, .invMass = P.invMass};
+  }
+  /// The shape data a Hertz contact reads (hasShapes false: a sphere-only run).
+  static HertzShapes shapes(const Particles& P, bool hasShapes) {
+    return HertzShapes{.quat = Kokkos::View<const float* [4], CpMem>(P.quat),
+                       .scale = Kokkos::View<const float*, CpMem>(P.scale),
+                       .shapeId = P.shapeId,
+                       .shapes = P.shapes,
+                       .shell = P.shell,
+                       .globalScale = P.globalScale,
+                       .contactRadiusFrac = P.hertzContactRadiusFrac,
+                       .hasShapes = hasShapes};
+  }
   void commitHistory(Particles& P) const { hertzCommitHistory(P); }
   void rebuild(Particles& P, float skin) const {
     hertzRebuildPairs(P, skin);
@@ -166,10 +182,8 @@ struct HertzMindlinLaw {
                            P.hertzContactRadiusFrac, P.invMass, mat, dt, P.hertzXi, P.hertzSnPair,
                            P.deltaVel, P.deltaAngVel);
     else
-      hertzPairForces(P.pairs, P.hertzNumPairs, P.pos, P.vel, P.angVel, P.rad, P.invMass, mat, dt,
-                      P.hertzXi, P.deltaVel, P.deltaAngVel,
-                      Kokkos::View<const float*, CpMem>(P.scale), P.shapeId, P.shapes,
-                      P.globalScale);
+      hertzPairForces(P.pairs, P.hertzNumPairs, bodies(P), mat, dt, P.hertzXi, P.deltaVel,
+                      P.deltaAngVel, shapes(P, hasShapes));
   }
   void wallForces(Particles& P, float dt, bool hasShapes) const {
     if (P.numWalls > 0 && P.hertzNumWallCand > 0) {
@@ -184,18 +198,8 @@ struct HertzMindlinLaw {
                                 .xiWall = P.hertzXiWall,
                                 .maxWalls = Particles::kHertzMaxWalls,
                                 .snWall = P.hertzSnWall};
-      const HertzBodies bodies{
-          .pos = P.pos, .vel = P.vel, .angVel = P.angVel, .rad = P.rad, .invMass = P.invMass};
-      const HertzShapes shp{.quat = Kokkos::View<const float* [4], CpMem>(P.quat),
-                            .scale = Kokkos::View<const float*, CpMem>(P.scale),
-                            .shapeId = P.shapeId,
-                            .shapes = P.shapes,
-                            .shell = P.shell,
-                            .globalScale = P.globalScale,
-                            .contactRadiusFrac = P.hertzContactRadiusFrac,
-                            .hasShapes = hasShapes};
       hertzWallForces(Kokkos::View<const int*, CpMem>(P.hertzWallCand), P.hertzNumWallCand, wall,
-                      bodies, mat, dt, P.deltaVel, P.deltaAngVel, shp);
+                      bodies(P), mat, dt, P.deltaVel, P.deltaAngVel, shapes(P, hasShapes));
     }
   }
   /// Engine-support restrictions of this law (probed once per call).
@@ -314,8 +318,7 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
       tWall += timer.seconds();
       timer.reset();
     }
-    hertzIntegrate(P.numReal, P.deltaVel, P.deltaAngVel, P.invMass, P.invInertia, g, dt, P.vel,
-                   P.angVel, P.pos, P.quat, hasShapes);
+    hertzIntegrate(P.numReal, P.deltaVel, P.deltaAngVel, P.bodyState(), g, dt, hasShapes);
     if (profile) {
       tInt += timer.seconds();
       timer.reset();

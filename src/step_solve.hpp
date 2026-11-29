@@ -174,8 +174,7 @@ inline void demStep(Particles& P) {
       P.sleepingEnabled && gMag > 0.0f && !P.extForceActive && !P.extTorqueActive;
   const float sleepVRest = 2.0f * P.dt * gMag;
   if (sleepStep)
-    freezeAsleep(P.numReal, P.asleep, P.pos, P.quat, P.posPred, P.quatPred, P.velPred,
-                 P.angVelPred);
+    freezeAsleep(P.numReal, P.asleep, P.bodyState(), P.bodyPred());
 
   {
     auto ri = P.realIndices;
@@ -244,10 +243,9 @@ inline void demStep(Particles& P) {
   // unchanged for awake bodies and the ledger still carries the frozen force network.
   Vf savedInvMass = P.invMass;
   if (sleepStep) {
-    wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * sleepVRest, P.asleep,
-                  P.sleepCounter, P.sleepMovingWall, P.sleepCurCount, P.numReal);
-    wakeContactChange(P.numReal, P.sleepCurCount, P.sleepPrevCount, P.sleepMovingWall, P.asleep,
-                      P.sleepCounter, P.sleepWakeLostContact);
+    wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * sleepVRest,
+                  P.sleepState(), P.numReal);
+    wakeContactChange(P.numReal, P.sleepState(), P.sleepWakeLostContact);
     computeManifoldSleep(P.manifolds, nm, P.realIndices, P.asleep, P.manifoldSleep);
     computeContactSleep(P.contacts, nc, P.realIndices, P.asleep, P.contactSleep);
     buildInvMassEff(P.numParticles, P.asleep, P.realIndices, P.invMass, P.invMassEff,
@@ -266,19 +264,19 @@ inline void demStep(Particles& P) {
       Kokkos::resize(savedInvMass, P.capacity);
     P.invMass = savedInvMass;  // restore the real inverse mass for the commit / next step
   }
-  finalCommit(P.numReal, P.pos, P.invMass, P.posPred, P.quat, P.quatPred, P.domain);
+  finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   // Sleep detection: a grounded body whose motion stayed below the resting floor for K substeps
   // goes to sleep (velocity zeroed). Runs on the committed velocities + the solve's grounded
   // levels.
   if (sleepStep)
-    updateSleep(P.numReal, P.vel, P.angVel, P.rad, P.groundedLevel, P.sleepMovingWall, P.asleep,
-                P.sleepCounter, P.sleepScale * sleepVRest, P.sleepK, P.vel, P.angVel);
+    updateSleep(P.numReal, P.bodyState(), P.rad, P.groundedLevel, P.sleepState(),
+                P.sleepScale * sleepVRest, P.sleepK);
 
   // Berendsen thermostat at the end of the step (CUDA Simulation::step), tau>0 enables.
   if (P.thermostatTau > 0.0f && P.dt > 0.0f)
-    applyThermostat(P.numReal, P.vel, P.invMass, P.angVel, P.invInertia, P.quat, P.thermostatKB,
-                    P.thermostatTau, P.thermostatTemp, P.dt);
+    applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
+                    P.dt);
 }
 
 /// Max pair interpenetration on the *committed* state (faithful to CUDA

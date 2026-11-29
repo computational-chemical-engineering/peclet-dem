@@ -105,6 +105,28 @@ struct Particles {
   // frame is an internal detail of the principal-axis inertia representation.
   V3 extTorque;
 
+  BodyState bodyState() const {
+    return {pos, vel, quat, angVel, invMass, invInertia, scale, shapeId};
+  }
+  BodyPred bodyPred() const { return {posPred, velPred, quatPred, angVelPred}; }
+  BodyDelta bodyDelta() const {
+    return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
+  }
+  PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
+  ColorScratch colorScratch() const { return {bodyWinner, bodyColorMask}; }
+  SleepState sleepState() const {
+    return {asleep, sleepCounter, sleepMovingWall, sleepCurCount, sleepPrevCount};
+  }
+  CarriedColors prevContactColors() const {
+    return {prevContactKeys, prevContactColor, posPrevContactCount};
+  }
+  CarriedColors prevManifoldColors() const {
+    return {prevPairKeys, prevManifoldColor, prevPairCount};
+  }
+  PairLedger prevPairLedger() const {
+    return {prevPairKeys, prevLambda, prevLambdaT, prevRestBank, prevRestVPeak};
+  }
+
   // --- collision/contact/manifold buffers ---
   Kokkos::View<int* [2], CpMem> pairs;        // broadphase candidates (maxPairs)
   Kokkos::View<ContactC*, CpMem> contacts;    // narrowphase output (maxContacts)

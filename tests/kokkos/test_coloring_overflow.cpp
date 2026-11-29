@@ -83,7 +83,7 @@ int main(int argc, char** argv) {
         Kokkos::deep_copy(c, hc);
         Kokkos::View<int*, CpMem> col("col", ne);
         int leftover = -1;
-        int nc = colorContacts(c, ne, nb, col, winner, mask, leftover);
+        int nc = colorContacts(c, ne, nb, col, ColorScratch{winner, mask}, leftover);
         const int leftover0 = leftover;
         std::vector<std::pair<int, int>> vEdges = edges;  // colouring vertices (copies after split)
         int copies = 0;
@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
           copies = H.nCopies;
           Kokkos::View<long long*, CpMem> w2("w2", nb + H.nCopies);
           Kokkos::View<std::uint64_t*, CpMem> m2("m2", nb + H.nCopies);
-          nc = colorContacts(c, ne, nb, col, w2, m2, leftover, {}, PosUnits{},
+          nc = colorContacts(c, ne, nb, col, ColorScratch{w2, m2}, leftover, {}, PosUnits{},
                              SlotOverride{H.slotA, H.slotB, {}, 1.0f}, nb + H.nCopies);
           auto ha = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H.slotA);
           auto hb = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H.slotB);
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
         Kokkos::deep_copy(realIdx, hr);
         Kokkos::View<int*, CpMem> col("col", ne);
         int leftover = -1;
-        int nc = colorManifolds(m, ne, realIdx, nb, col, winner, mask, leftover);
+        int nc = colorManifolds(m, ne, realIdx, nb, col, ColorScratch{winner, mask}, leftover);
         const int leftover0 = leftover;
         std::vector<std::pair<int, int>> vEdges = edges;
         int copies = 0;
@@ -147,7 +147,7 @@ int main(int argc, char** argv) {
           copies = H.nCopies;
           Kokkos::View<long long*, CpMem> w2("w2", nb + H.nCopies);
           Kokkos::View<std::uint64_t*, CpMem> m2("m2", nb + H.nCopies);
-          nc = colorManifolds(m, ne, realIdx, nb, col, w2, m2, leftover, {},
+          nc = colorManifolds(m, ne, realIdx, nb, col, ColorScratch{w2, m2}, leftover, {},
                               SlotOverride{H.slotA, H.slotB, {}, 1.0f}, true, nb + H.nCopies);
           auto ha = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H.slotA);
           auto hb = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H.slotB);

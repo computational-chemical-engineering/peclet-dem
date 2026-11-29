@@ -148,15 +148,20 @@ KOKKOS_INLINE_FUNCTION float hertzSphereRadius(int i, Kokkos::View<const float*,
 
 /// Cached-pair forces: overlap from current positions; history resets when a cached pair is
 /// currently separated. Forces/torques accumulate atomically (a body appears in many pairs).
-inline void hertzPairForces(
-    Kokkos::View<const int* [2], CpMem> pairs, int numPairs,
-    Kokkos::View<const float* [3], CpMem> pos, Kokkos::View<const float* [3], CpMem> vel,
-    Kokkos::View<const float* [3], CpMem> angVel, Kokkos::View<const float*, CpMem> rad,
-    Kokkos::View<const float*, CpMem> invMass, const HertzMaterials& mat, float dt,
-    Kokkos::View<float* [3], CpMem> xi, Kokkos::View<float* [3], CpMem> force,
-    Kokkos::View<float* [3], CpMem> torque, Kokkos::View<const float*, CpMem> scale = {},
-    ScalarI shapeId = {}, Kokkos::View<const ShapeDesc*, CpMem> shapes = {},
-    float globalScale = 1.0f) {
+/// `shp`: only scale, shapeId, shapes and globalScale are read (the sphere radii of
+/// hertzSphereRadius); the default is a sphere-only run.
+inline void hertzPairForces(Kokkos::View<const int* [2], CpMem> pairs, int numPairs,
+                            const HertzBodies& bodies, const HertzMaterials& mat, float dt,
+                            Kokkos::View<float* [3], CpMem> xi,
+                            Kokkos::View<float* [3], CpMem> force,
+                            Kokkos::View<float* [3], CpMem> torque, const HertzShapes& shp = {}) {
+  const Kokkos::View<const float* [3], CpMem> pos = bodies.pos, vel = bodies.vel,
+                                              angVel = bodies.angVel;
+  const Kokkos::View<const float*, CpMem> rad = bodies.rad, invMass = bodies.invMass;
+  const Kokkos::View<const float*, CpMem> scale = shp.scale;
+  const ScalarI shapeId = shp.shapeId;
+  const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
+  const float globalScale = shp.globalScale;
   const MatIdView matId = mat.matId;
   const PairTableView pairTable = mat.pairTable;
   const float eGlobal = mat.eGlobal, muGlobal = mat.muGlobal;
@@ -438,13 +443,16 @@ inline int hertzBuildWallCandidates(int numReal, int numWalls,
 }
 
 /// Symplectic-Euler kick-drift (MUSEN-style) + displacement tracking for the Verlet rebuild.
-/// Spheres: isotropic inertia, angular update needs no orientation.
-inline void hertzIntegrate(
-    int numReal, Kokkos::View<float* [3], CpMem> force, Kokkos::View<float* [3], CpMem> torque,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> invInertia,
-    F3 gravity, float dt, Kokkos::View<float* [3], CpMem> vel,
-    Kokkos::View<float* [3], CpMem> angVel, Kokkos::View<float* [3], CpMem> pos,
-    Kokkos::View<float* [4], CpMem> quat = {}, bool integrateOrientation = false) {
+/// Spheres: isotropic inertia, angular update needs no orientation. Reads `bodies`' invMass and
+/// invInertia (and quat for anisotropic inertia); updates vel, angVel, pos (and quat with
+/// integrateOrientation) in place.
+inline void hertzIntegrate(int numReal, Kokkos::View<float* [3], CpMem> force,
+                           Kokkos::View<float* [3], CpMem> torque, const BodyState& bodies,
+                           F3 gravity, float dt, bool integrateOrientation = false) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<float* [3], CpMem> vel = bodies.vel, angVel = bodies.angVel, pos = bodies.pos;
+  const Kokkos::View<float* [4], CpMem> quat = bodies.quat;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::hertz_integrate", Kokkos::RangePolicy<CpExec>(space, 0, numReal),

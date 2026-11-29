@@ -29,6 +29,76 @@ namespace peclet::dem {
 using CpExec = Kokkos::DefaultExecutionSpace;
 using CpMem = CpExec::memory_space;
 
+// Launcher parameter bundles (playbook launch-params-struct): Views held BY VALUE (trivially
+// copyable), named as the Particles fields they alias. A launcher unpacks the members it uses into
+// by-value locals before its kernel, so the kernel captures exactly what it captured before.
+
+/// A body's state, one row per particle slot (Particles::bodyState()).
+struct BodyState {
+  Kokkos::View<float* [3], CpMem> pos;
+  Kokkos::View<float* [3], CpMem> vel;
+  Kokkos::View<float* [4], CpMem> quat;
+  Kokkos::View<float* [3], CpMem> angVel;
+  Kokkos::View<float*, CpMem> invMass;
+  Kokkos::View<float* [3], CpMem> invInertia;
+  Kokkos::View<float*, CpMem> scale;
+  Kokkos::View<int*, CpMem> shapeId;
+};
+
+/// The substep's predicted body state (Particles::bodyPred()).
+struct BodyPred {
+  Kokkos::View<float* [3], CpMem> posPred;
+  Kokkos::View<float* [3], CpMem> velPred;
+  Kokkos::View<float* [4], CpMem> quatPred;
+  Kokkos::View<float* [3], CpMem> angVelPred;
+};
+
+/// The solve's per-body accumulators: position/orientation and velocity corrections and the
+/// per-body constraint counts (Particles::bodyDelta()).
+struct BodyDelta {
+  Kokkos::View<float* [3], CpMem> deltaPos;
+  Kokkos::View<float* [4], CpMem> deltaQuat;
+  Kokkos::View<float* [3], CpMem> deltaVel;
+  Kokkos::View<float* [3], CpMem> deltaAngVel;
+  Kokkos::View<int*, CpMem> constraintCounts;
+};
+
+/// The previous substep's colour ledger for an incremental colouring: the key-sorted pair keys,
+/// their colours, and the ledger length (Particles::prevContactColors() / prevManifoldColors()).
+struct CarriedColors {
+  Kokkos::View<const unsigned long long*, CpMem> keys;
+  Kokkos::View<const int*, CpMem> color;
+  int count = 0;
+};
+
+/// Island-sleeping state per real body: asleep flag, low-motion counter, moving-wall flag, and this
+/// and the previous substep's live contact counts (Particles::sleepState()).
+struct SleepState {
+  Kokkos::View<unsigned char*, CpMem> asleep;
+  Kokkos::View<unsigned char*, CpMem> sleepCounter;
+  Kokkos::View<unsigned char*, CpMem> sleepMovingWall;
+  Kokkos::View<int*, CpMem> sleepCurCount;
+  Kokkos::View<int*, CpMem> sleepPrevCount;
+};
+
+/// Per-vertex scratch of the Jones-Plassmann colourings: the round's winning edge key and the
+/// committed-colour bitmask (Particles::colorScratch()).
+struct ColorScratch {
+  Kokkos::View<long long*, CpMem> bodyWinner;
+  Kokkos::View<std::uint64_t*, CpMem> bodyColorMask;
+};
+
+/// The pair-keyed warm-start ledger: pair key, converged normal and tangential impulses, Poisson
+/// bank and event peak; one row per manifold (Particles::pairLedger()) or the previous substep's
+/// key-sorted copy (Particles::prevPairLedger()).
+struct PairLedger {
+  Kokkos::View<unsigned long long*, CpMem> keys;
+  Kokkos::View<float*, CpMem> lambda;
+  Kokkos::View<float* [3], CpMem> lambdaT;
+  Kokkos::View<float*, CpMem> restBank;
+  Kokkos::View<float*, CpMem> restVPeak;
+};
+
 /// Portable mirror of ParticleSystem.cuh ContactConstraint (the fields this reduction touches).
 struct ContactC {
   int bodyA;
@@ -201,17 +271,22 @@ inline void gatherWarmLambda(
 
 /// Save this substep's keys + converged impulses (normal AND tangential) and key-sort them for
 /// next substep's gather. A permutation sort carries both value arrays through one key sort.
-inline void commitPairKeysLambda(
-    Kokkos::View<const unsigned long long*, CpMem> keys, Kokkos::View<const float*, CpMem> lambda,
-    Kokkos::View<const float* [3], CpMem> lambdaT, Kokkos::View<const float*, CpMem> restBank,
-    Kokkos::View<const float*, CpMem> restVPeak, Kokkos::View<unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<float*, CpMem> prevLambda, Kokkos::View<float* [3], CpMem> prevLambdaT,
-    Kokkos::View<float*, CpMem> prevRestBank, Kokkos::View<float*, CpMem> prevRestVPeak,
-    Kokkos::View<int*, CpMem> perm,  // pooled scratch, >= n
-    int numManifolds,
-    // Optional: carry the per-manifold colour by pair key too
-    // (single-GPU incremental colouring; empty views = skip).
-    Kokkos::View<const int*, CpMem> color = {}, Kokkos::View<int*, CpMem> prevColor = {}) {
+/// `cur` (this substep's ledger) is read, `prev` written.
+inline void commitPairKeysLambda(const PairLedger& cur, const PairLedger& prev,
+                                 Kokkos::View<int*, CpMem> perm,  // pooled scratch, >= n
+                                 int numManifolds,
+                                 // Optional: carry the per-manifold colour by pair key too
+                                 // (single-GPU incremental colouring; empty views = skip).
+                                 Kokkos::View<const int*, CpMem> color = {},
+                                 Kokkos::View<int*, CpMem> prevColor = {}) {
+  const Kokkos::View<const unsigned long long*, CpMem> keys = cur.keys;
+  const Kokkos::View<const float*, CpMem> lambda = cur.lambda;
+  const Kokkos::View<const float* [3], CpMem> lambdaT = cur.lambdaT;
+  const Kokkos::View<const float*, CpMem> restBank = cur.restBank, restVPeak = cur.restVPeak;
+  const Kokkos::View<unsigned long long*, CpMem> prevKeys = prev.keys;
+  const Kokkos::View<float*, CpMem> prevLambda = prev.lambda;
+  const Kokkos::View<float* [3], CpMem> prevLambdaT = prev.lambdaT;
+  const Kokkos::View<float*, CpMem> prevRestBank = prev.restBank, prevRestVPeak = prev.restVPeak;
   if (numManifolds <= 0)
     return;
   CpExec space;
@@ -497,8 +572,9 @@ struct ColorLabels {
 /// no-copy span numVertices).
 template <class EdgeAccessor>
 int colorEdges(const EdgeAccessor& edges, int numEdges, int numVertices, int vertexSpan,
-               Kokkos::View<int*, CpMem> color, Kokkos::View<long long*, CpMem> bodyWinner,
-               Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover) {
+               Kokkos::View<int*, CpMem> color, const ColorScratch& scratch, int& leftover) {
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   constexpr ColorLabels labels = EdgeAccessor::labels();
   leftover = 0;
   CpExec space;

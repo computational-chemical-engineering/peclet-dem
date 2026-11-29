@@ -372,24 +372,20 @@ inline int colorVelocityPhase(Particles& P, int nm, int nBodies, bool usePersist
   if (incrColor) {
     // A substep coloured through hub copies carried per-COPY colours: recolour in full.
     bool didFull = (P.prevPairCount <= 0) || P.velCopiesLastSubstep;
-    numColors = colorManifoldsIncremental(
-        P.manifolds, nm, P.realIndices, nBodies,
-        Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-        Kokkos::View<const int*, CpMem>(P.prevManifoldColor), P.prevPairCount, P.manifoldColor,
-        P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ didFull, mSleep);
+    numColors = colorManifoldsIncremental(P.manifolds, nm, P.realIndices, nBodies,
+                                          P.prevManifoldColors(), P.manifoldColor, P.colorScratch(),
+                                          velLeftover, /*forceFull*/ didFull, mSleep);
     if (!didFull && P.velLastFullColors > 0 && numColors > (P.velLastFullColors * 13) / 10) {
       numColors = colorManifoldsIncremental(
-          P.manifolds, nm, P.realIndices, nBodies,
-          Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-          Kokkos::View<const int*, CpMem>(P.prevManifoldColor), P.prevPairCount, P.manifoldColor,
-          P.bodyWinner, P.bodyColorMask, velLeftover, /*forceFull*/ true, mSleep);
+          P.manifolds, nm, P.realIndices, nBodies, P.prevManifoldColors(), P.manifoldColor,
+          P.colorScratch(), velLeftover, /*forceFull*/ true, mSleep);
       didFull = true;
     }
     if (didFull)
       P.velLastFullColors = numColors;
   } else {
     numColors = colorManifolds(P.manifolds, nm, P.realIndices, nBodies, P.manifoldColor,
-                               P.bodyWinner, P.bodyColorMask, velLeftover, mSleep, {},
+                               P.colorScratch(), velLeftover, mSleep, {},
                                /*dedupTwins*/ !Hooks::distributed);
   }
   if (velLeftover > 0 && nm > 0) {
@@ -404,7 +400,7 @@ inline int colorVelocityPhase(Particles& P, int nm, int nBodies, bool usePersist
     growCopySlots(P, slotBase, vcs.nCopies);
     const SlotOverride ovColor{vcs.slotA, vcs.slotB, {}, 1.0f};
     numColors = colorManifolds(P.manifolds, nm, P.realIndices, nBodies, P.manifoldColor,
-                               P.bodyWinner, P.bodyColorMask, velLeftover, mSleep, ovColor,
+                               P.colorScratch(), velLeftover, mSleep, ovColor,
                                /*dedupTwins*/ !Hooks::distributed, slotBase + vcs.nCopies);
     if (incrColor)
       P.velLastFullColors = numColors;
@@ -449,25 +445,19 @@ inline int colorPositionPhase(Particles& P, int nc, int nm, bool usePersistPre, 
   if (incrPosColor) {
     posDidFull = (P.posPrevContactCount <= 0);
     numPosColors = colorContactsIncremental(
-        P.contacts, numPosUnits, P.numParticles,
-        Kokkos::View<const unsigned long long*, CpMem>(P.prevContactKeys),
-        Kokkos::View<const int*, CpMem>(P.prevContactColor), P.posPrevContactCount, P.unitColor,
-        P.contactKeys, P.bodyWinner, P.bodyColorMask, posLeftover,
-        /*forceFull*/ posDidFull, cSleep, posUnits);
+        P.contacts, numPosUnits, P.numParticles, P.prevContactColors(), P.unitColor, P.contactKeys,
+        P.colorScratch(), posLeftover, /*forceFull*/ posDidFull, cSleep, posUnits);
     if (!posDidFull && P.posLastFullColors > 0 && numPosColors > (P.posLastFullColors * 13) / 10) {
       numPosColors = colorContactsIncremental(
-          P.contacts, numPosUnits, P.numParticles,
-          Kokkos::View<const unsigned long long*, CpMem>(P.prevContactKeys),
-          Kokkos::View<const int*, CpMem>(P.prevContactColor), P.posPrevContactCount, P.unitColor,
-          P.contactKeys, P.bodyWinner, P.bodyColorMask, posLeftover,
-          /*forceFull*/ true, cSleep, posUnits);
+          P.contacts, numPosUnits, P.numParticles, P.prevContactColors(), P.unitColor,
+          P.contactKeys, P.colorScratch(), posLeftover, /*forceFull*/ true, cSleep, posUnits);
       posDidFull = true;
     }
     if (posDidFull)
       P.posLastFullColors = numPosColors;
   } else {
-    numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor, P.bodyWinner,
-                                 P.bodyColorMask, posLeftover, cSleep, posUnits);
+    numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor,
+                                 P.colorScratch(), posLeftover, cSleep, posUnits);
   }
   // Position vertices are raw slots. demStep's periodic images are local copies of their body
   // (§WO-4 item 2): they join its fold group, which needs the per-slot degree even without hubs.
@@ -486,9 +476,9 @@ inline int colorPositionPhase(Particles& P, int nc, int nm, bool usePersistPre, 
       buildHubCopies(edgeA, edgeB, numPosUnits, P.numParticles, slotBase, P.vertexDegree, pcs);
       growCopySlots(P, slotBase, pcs.nCopies);
       const SlotOverride ovColor{pcs.slotA, pcs.slotB, {}, 1.0f};
-      numPosColors = colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor,
-                                   P.bodyWinner, P.bodyColorMask, posLeftover, cSleep, posUnits,
-                                   ovColor, slotBase + pcs.nCopies);
+      numPosColors =
+          colorContacts(P.contacts, numPosUnits, P.numParticles, P.unitColor, P.colorScratch(),
+                        posLeftover, cSleep, posUnits, ovColor, slotBase + pcs.nCopies);
       if (incrPosColor) {
         posDidFull = true;
         P.posLastFullColors = numPosColors;
@@ -599,11 +589,9 @@ inline void runOverlapProjection(Particles& P, int nc, const Hooks& hooks, CpExe
       // Mass-split Jacobi (see the velocity branch): count, global counts, solve, add.
       countPositionJacobi(P.contacts, nc, P.constraintCounts);
       hooks.syncContactCounts(P);
-      solvePosition(P.contacts, nc, P.invMass, P.posPred, P.quatPred, P.quat, P.invInertia,
-                    P.deltaPos, P.deltaQuat, P.constraintCounts, P.maxOverlap, {}, 0,
+      solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap, {}, 0,
                     /*massSplit=*/true);
-      applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel, P.constraintCounts,
-                   /*averaged=*/false);
+      applyUpdates(P.numParticles, P.bodyPred(), P.bodyDelta(), /*averaged=*/false);
     }
     if constexpr (Hooks::distributed) {
       if (hooks.syncPoint(it))
@@ -713,12 +701,20 @@ inline void solvePositionPhase(Particles& P, int nc, int nm, const Hooks& hooks,
   Kokkos::Profiling::popRegion();
 }
 
-/// Event-level (Poisson) restitution views, all empty when the model is off.
-struct PoissonBankViews {
-  Kokkos::View<float*, CpMem> bank, rel;
-  Kokkos::View<const float*, CpMem> vPeak;
-  Kokkos::View<float*, CpMem> orphan, orphanPeak;  // orphanPeak writable (the copies' seeds/folds)
-};
+/// The velocity sweep's bodies: the masses `invMass`/`invInertia` (true masses or the solve
+/// copies'), P's orientation, predicted velocities and velocity slots, the slot overrides `ov`.
+inline VelocitySweepBodies velocitySweepBodies(Particles& P,
+                                               Kokkos::View<const float*, CpMem> invMass,
+                                               Kokkos::View<const float* [3], CpMem> invInertia,
+                                               SlotOverride ov = {}) {
+  return VelocitySweepBodies{.invMass = invMass,
+                             .invInertia = invInertia,
+                             .quat = P.quat,
+                             .velPred = P.velPred,
+                             .angVelPred = P.angVelPred,
+                             .realIdx = P.realIndices,
+                             .ov = ov};
+}
 
 /// The solve's Poisson views: the banks and the orphan accounts when the model is on, else empty.
 inline PoissonBankViews poissonBankViews(Particles& P, bool on) {
@@ -801,11 +797,6 @@ inline bool launchFusedVelocityLoop(Particles& P, int nm, float vRest,
                                     const VelocitySolveContext& ctx) {
   const auto& velSched = ctx.velSched;
   const auto& velFusedP = ctx.velFusedP;
-  const auto& bankV = ctx.poissonViews.bank;
-  const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& usePGS = ctx.usePGS;
   const auto& velCopiesOn = ctx.velCopiesOn;
   const auto& stopsOn = ctx.stopsOn;
@@ -817,12 +808,12 @@ inline bool launchFusedVelocityLoop(Particles& P, int nm, float vRest,
       if (P.iterCounters)  // diagnostics (§12 S12): the loop writes its count on the device
         spec.iters = demIterCountSlot(P, 0);
       velLoopDone = solveVelocityPGS(
-          makePGSManifoldSweep(
-              P.manifolds, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred, P.realIndices,
-              P.growthRate, P.restitutionNormal, vRest, P.maxApproach, {}, P.lambdaAcc, P.vn0,
-              Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
-              P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse), bankV,
-              relV, vpkC, orphV, orphPk, {}),
+          makePGSManifoldSweep(P.manifolds, velocitySweepBodies(P, P.invMass, P.invInertia),
+                               P.growthRate, P.restitutionNormal, vRest, P.maxApproach, {},
+                               P.lambdaAcc, P.vn0,
+                               Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
+                               P.frictionDynamic, P.vt0, P.restitutionTangent,
+                               Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
           nm, velSched, &spec);
     }
   }
@@ -898,11 +889,6 @@ inline void solveVelocityPhase(Particles& P, int nc, int nm, const Hooks& hooks,
   const auto& invMassVel = ctx.invMassVel;
   const auto& invInertiaVel = ctx.invInertiaVel;
   const auto& velOv = ctx.velOv;
-  const auto& bankV = ctx.poissonViews.bank;
-  const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& gMagP = ctx.gMagP;
   const auto& usePGS = ctx.usePGS;
   const auto& legacyFriction = ctx.legacyFriction;
@@ -918,14 +904,13 @@ inline void solveVelocityPhase(Particles& P, int nc, int nm, const Hooks& hooks,
   // stop — and the physics — are bit-identical to the submission path.
   auto emitVelIter = [&] {
     Kokkos::deep_copy(space, P.maxApproach, 0.0f);
-    solveVelocityPGS(
-        makePGSManifoldSweep(
-            P.manifolds, invMassVel, invInertiaVel, P.quat, P.velPred, P.angVelPred, P.realIndices,
-            P.growthRate, P.restitutionNormal, vRest, P.maxApproach, {}, P.lambdaAcc, P.vn0,
-            Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
-            P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse), bankV,
-            relV, vpkC, orphV, orphPk, velOv),
-        nm, velSched);
+    solveVelocityPGS(makePGSManifoldSweep(
+                         P.manifolds, velocitySweepBodies(P, invMassVel, invInertiaVel, velOv),
+                         P.growthRate, P.restitutionNormal, vRest, P.maxApproach, {}, P.lambdaAcc,
+                         P.vn0, Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
+                         P.frictionDynamic, P.vt0, P.restitutionTangent,
+                         Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
+                     nm, velSched);
     foldVelocityCopies(space, P, ctx);
   };
   // Device-side iteration loop (CUDA, single-rank): the whole adaptive velocity loop as ONE
@@ -945,8 +930,8 @@ inline void solveVelocityPhase(Particles& P, int nc, int nm, const Hooks& hooks,
   for (int it = 0; !velLoopDone && it < P.velocityIterations; ++it) {
     ++P.splitStats.velItersUsed;
     if (legacyFriction)
-      accumulateNormalImpulse(P.contacts, nc, P.invMass, P.invInertia, P.velPred, P.angVelPred,
-                              P.realIndices, P.growthRate,
+      accumulateNormalImpulse(P.contacts, nc, P.bodyState(), P.bodyPred(), P.realIndices,
+                              P.growthRate,
                               /*dedupTwins*/ !Hooks::distributed);
     if (P.velocityUseGS) {
       if (usePGS) {
@@ -992,11 +977,6 @@ inline void stabilizeOneSided(Particles& P, int nm, const Hooks& hooks, CpExec& 
   const auto& invMassVel = ctx.invMassVel;
   const auto& invInertiaVel = ctx.invInertiaVel;
   const auto& velOv = ctx.velOv;
-  const auto& bankV = ctx.poissonViews.bank;
-  const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& gHat = ctx.gHat;
   const auto& gMagP = ctx.gMagP;
   const auto& velCopiesOn = ctx.velCopiesOn;
@@ -1004,22 +984,23 @@ inline void stabilizeOneSided(Particles& P, int nm, const Hooks& hooks, CpExec& 
   const auto& stopsOn = ctx.stopsOn;
   const auto& fusedOff = ctx.fusedOff;
   computeSideFlags(P.manifolds, nm, P.realIndices,
-                   Kokkos::View<const unsigned char*, CpMem>(P.manifoldPersistent),
-                   Kokkos::View<const unsigned char*, CpMem>(P.groundedLevel), P.posPred, P.velPred,
-                   gHat, 8.0f * P.dt * gMagP, P.sideFlags, P.vn0, 8.0f * P.dt * gMagP,
+                   ShockPropagation{.persistent = P.manifoldPersistent,
+                                    .posPred = P.posPred,
+                                    .gHat = gHat,
+                                    .grounded = P.groundedLevel},
+                   P.velPred, 8.0f * P.dt * gMagP, P.sideFlags, P.vn0, 8.0f * P.dt * gMagP,
                    /*dedupTwins*/ !Hooks::distributed);
   // Arrest budget: 2x the main budget -- the pass must out-pace a violent collapse, and it
   // only ever runs when the residual says one is happening (adaptive stop ends it early).
   auto emitOsIter = [&] {
     Kokkos::deep_copy(space, P.maxApproach, 0.0f);
-    solveVelocityPGS(
-        makePGSManifoldSweep(
-            P.manifolds, invMassVel, invInertiaVel, P.quat, P.velPred, P.angVelPred, P.realIndices,
-            P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {}, P.lambdaAcc, P.vn0,
-            Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
-            P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse), bankV,
-            relV, vpkC, orphV, orphPk, velOv),
-        nm, velSched);
+    solveVelocityPGS(makePGSManifoldSweep(
+                         P.manifolds, velocitySweepBodies(P, invMassVel, invInertiaVel, velOv),
+                         P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {}, P.lambdaAcc,
+                         P.vn0, Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
+                         P.frictionDynamic, P.vt0, P.restitutionTangent,
+                         Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
+                     nm, velSched);
     foldVelocityCopies(space, P, ctx);
   };
   bool osLoopDone = false;
@@ -1027,12 +1008,12 @@ inline void stabilizeOneSided(Particles& P, int nm, const Hooks& hooks, CpExec& 
     if (!velCopiesOn && velFusedP) {
       const FusedLoopSpec spec{2 * P.velocityIterations, stopsOn ? vRestS : fusedOff, false};
       osLoopDone = solveVelocityPGS(
-          makePGSManifoldSweep(
-              P.manifolds, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred, P.realIndices,
-              P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {}, P.lambdaAcc, P.vn0,
-              Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
-              P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse), bankV,
-              relV, vpkC, orphV, orphPk, {}),
+          makePGSManifoldSweep(P.manifolds, velocitySweepBodies(P, P.invMass, P.invInertia),
+                               P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {},
+                               P.lambdaAcc, P.vn0,
+                               Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
+                               P.frictionDynamic, P.vt0, P.restitutionTangent,
+                               Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
           nm, velSched, &spec);
     }
   }
@@ -1152,11 +1133,7 @@ inline bool launchFusedMultilevelLoop(Particles& P, int nm, CpExec& space,
   const auto& numColors = ctx.numColors;
   const auto& velPermC = ctx.velPermC;
   const auto& velFusedP = ctx.velFusedP;
-  const auto& bankV = ctx.poissonViews.bank;
   const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& velCopiesOn = ctx.velCopiesOn;
   const auto& stopsOn = ctx.stopsOn;
   const auto& fusedOff = ctx.fusedOff;
@@ -1165,28 +1142,28 @@ inline bool launchFusedMultilevelLoop(Particles& P, int nm, CpExec& space,
     if (!velCopiesOn && velFusedP) {
       if (H.numLevels > 0 && mlFusedP) {
         const PGSManifoldSweep fStab = makePGSManifoldSweep(
-            P.manifolds, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred, P.realIndices,
-            P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, P.maxApproachQS, P.lambdaAcc,
-            P.vn0, Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
-            P.frictionDynamic, P.vt0, P.restitutionTangent,
-            Kokkos::View<const float*, CpMem>(P.posImpulse), bankV, relV, vpkC, orphV, orphPk, {});
+            P.manifolds, velocitySweepBodies(P, P.invMass, P.invInertia), P.growthRate,
+            P.restitutionNormal, vRestS, P.maxApproach, P.maxApproachQS, P.lambdaAcc, P.vn0,
+            Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
+            P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse),
+            ctx.poissonViews);
         mlLoopDone = demLaunchFusedMlLoop(
-            space, fStab, velPermC, *velFusedP, numColors, P.manifolds, P.realIndices,
-            Kokkos::View<const float*, CpMem>(P.invMass), P.velPred, P.lambdaAcc, P.maxApproachQS,
-            Kokkos::View<const float*, CpMem>(relV), S,
+            space, fStab, velPermC, *velFusedP, numColors,
+            MlManifoldViews{P.manifolds, P.realIndices, P.lambdaAcc, P.maxApproachQS,
+                            Kokkos::View<const float*, CpMem>(relV)},
+            Kokkos::View<const float*, CpMem>(P.invMass), P.velPred, S,
             Kokkos::View<const int*, CpMem>(P.mlBucketPerm), *mlFusedP, 2 * P.velocityIterations,
             stopsOn ? vRestS : fusedOff, mlBody);
       } else if (H.numLevels == 0) {
         // aggregation found nothing: the loop is plain fine sweeps on the QS residual
         const FusedLoopSpec spec{2 * P.velocityIterations, stopsOn ? vRestS : fusedOff, false};
         mlLoopDone = solveVelocityPGS(
-            makePGSManifoldSweep(P.manifolds, P.invMass, P.invInertia, P.quat, P.velPred,
-                                 P.angVelPred, P.realIndices, P.growthRate, P.restitutionNormal,
-                                 vRestS, P.maxApproach, P.maxApproachQS, P.lambdaAcc, P.vn0,
+            makePGSManifoldSweep(P.manifolds, velocitySweepBodies(P, P.invMass, P.invInertia),
+                                 P.growthRate, P.restitutionNormal, vRestS, P.maxApproach,
+                                 P.maxApproachQS, P.lambdaAcc, P.vn0,
                                  Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
                                  P.frictionDynamic, P.vt0, P.restitutionTangent,
-                                 Kokkos::View<const float*, CpMem>(P.posImpulse), bankV, relV, vpkC,
-                                 orphV, orphPk, {}),
+                                 Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
             nm, velSched, &spec);
       }
     }
@@ -1204,11 +1181,7 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
   const auto& invMassVel = ctx.invMassVel;
   const auto& invInertiaVel = ctx.invInertiaVel;
   const auto& velOv = ctx.velOv;
-  const auto& bankV = ctx.poissonViews.bank;
   const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& gHat = ctx.gHat;
   const auto& gMagP = ctx.gMagP;
   const auto& sleepOn = ctx.sleepOn;
@@ -1284,21 +1257,21 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
   // leg reads the bases, [0, nBodies)), and re-seed the copies from the bases after it.
   auto emitMlIter = [&] {
     Kokkos::deep_copy(space, P.maxApproachQS, 0.0f);
-    solveVelocityPGS(
-        makePGSManifoldSweep(P.manifolds, invMassVel, invInertiaVel, P.quat, P.velPred,
-                             P.angVelPred, P.realIndices, P.growthRate, P.restitutionNormal, vRestS,
-                             P.maxApproach, P.maxApproachQS, P.lambdaAcc, P.vn0,
-                             Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
-                             P.frictionDynamic, P.vt0, P.restitutionTangent,
-                             Kokkos::View<const float*, CpMem>(P.posImpulse), bankV, relV, vpkC,
-                             orphV, orphPk, velOv),
-        nm, velSched);
+    solveVelocityPGS(makePGSManifoldSweep(
+                         P.manifolds, velocitySweepBodies(P, invMassVel, invInertiaVel, velOv),
+                         P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, P.maxApproachQS,
+                         P.lambdaAcc, P.vn0, Kokkos::View<const unsigned char*, CpMem>(P.sideFlags),
+                         P.lambdaT, P.frictionDynamic, P.vt0, P.restitutionTangent,
+                         Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
+                     nm, velSched);
     foldVelocityCopies(space, P, ctx);
     if (H.numLevels > 0) {
-      multilevelCoarseCycle(P.manifolds, nm, P.realIndices, invMassCoarse, P.velPred, P.lambdaAcc,
-                            P.maxApproachQS, nBodies, H, S,
-                            /*coarseSweeps*/ 2, mlBody, Kokkos::View<const float*, CpMem>(relV),
-                            &mlOffs, Kokkos::View<const int*, CpMem>(P.mlBucketPerm), mlFusedP);
+      multilevelCoarseCycle(
+          MlManifoldViews{P.manifolds, P.realIndices, P.lambdaAcc, P.maxApproachQS,
+                          Kokkos::View<const float*, CpMem>(relV)},
+          nm, invMassCoarse, P.velPred, nBodies, H, S,
+          /*coarseSweeps*/ 2, mlBody, &mlOffs, Kokkos::View<const int*, CpMem>(P.mlBucketPerm),
+          mlFusedP);
       if (velCopiesOn)
         reseedCopies(space, vcs, P.velPred, P.angVelPred);
     }
@@ -1413,11 +1386,6 @@ inline void stabilizeEscalation(Particles& P, int nm, const Hooks& hooks, CpExec
   const auto& invMassVel = ctx.invMassVel;
   const auto& invInertiaVel = ctx.invInertiaVel;
   const auto& velOv = ctx.velOv;
-  const auto& bankV = ctx.poissonViews.bank;
-  const auto& relV = ctx.poissonViews.rel;
-  const auto& vpkC = ctx.poissonViews.vPeak;
-  const auto& orphV = ctx.poissonViews.orphan;
-  const Kokkos::View<const float*, CpMem> orphPk = ctx.poissonViews.orphanPeak;
   const auto& velCons = ctx.velCons;
   const auto& stopsOn = ctx.stopsOn;
   // ESCALATION (diagnostic/fallback): keep running plain symmetric colored sweeps until
@@ -1427,14 +1395,13 @@ inline void stabilizeEscalation(Particles& P, int nm, const Hooks& hooks, CpExec
     Kokkos::deep_copy(P.maxConsensus, 0.0f);
   for (int it = 0; it < 256; ++it) {
     Kokkos::deep_copy(P.maxApproach, 0.0f);
-    solveVelocityPGS(
-        makePGSManifoldSweep(
-            P.manifolds, invMassVel, invInertiaVel, P.quat, P.velPred, P.angVelPred, P.realIndices,
-            P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {}, P.lambdaAcc, P.vn0,
-            Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT, P.frictionDynamic,
-            P.vt0, P.restitutionTangent, Kokkos::View<const float*, CpMem>(P.posImpulse), bankV,
-            relV, vpkC, orphV, orphPk, velOv),
-        nm, velSched);
+    solveVelocityPGS(makePGSManifoldSweep(
+                         P.manifolds, velocitySweepBodies(P, invMassVel, invInertiaVel, velOv),
+                         P.growthRate, P.restitutionNormal, vRestS, P.maxApproach, {}, P.lambdaAcc,
+                         P.vn0, Kokkos::View<const unsigned char*, CpMem>(P.sideFlags), P.lambdaT,
+                         P.frictionDynamic, P.vt0, P.restitutionTangent,
+                         Kokkos::View<const float*, CpMem>(P.posImpulse), ctx.poissonViews),
+                     nm, velSched);
     foldVelocityCopies(space, P, ctx);
     const float esRes = hooks.allMax(withConsensus(P, readFloat(P.maxApproach), velCons));
     if (stopsOn && esRes <= vRestS)
@@ -1505,21 +1472,17 @@ inline void closeVelocityPhase(Particles& P, int nm, const Hooks& hooks,
   // Poisson bookkeeping runs once per substep on the FINAL velocity state (after every phase and
   // ghost refresh): bank this substep's kinetic compression, deduct what was returned/released.
   if (poisson)
-    updateRestitutionBank(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                          P.realIndices, P.growthRate, P.restitutionNormal, 2.0f * P.dt * gMagP,
-                          P.vn0, P.lambdaAcc, Kokkos::View<const float*, CpMem>(P.restRel),
-                          P.restBank, P.restVPeak,
+    updateRestitutionBank(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.growthRate,
+                          P.restitutionNormal, 2.0f * P.dt * gMagP, P.vn0, P.lambdaAcc,
+                          Kokkos::View<const float*, CpMem>(P.restRel), P.restBank, P.restVPeak,
                           /*dedupTwins*/ !Hooks::distributed);
   if (usePGS) {  // save the converged force network for next substep's warm start
-    commitPairKeysLambda(
-        P.pairKeys, P.lambdaAcc, P.lambdaT, Kokkos::View<const float*, CpMem>(P.restBank),
-        Kokkos::View<const float*, CpMem>(P.restVPeak), P.prevPairKeys, P.prevLambda, P.prevLambdaT,
-        P.prevRestBank, P.prevRestVPeak, P.commitPerm, nm,
-        // Carry the per-manifold colour by pair key (single-GPU incremental
-        // colouring warm start; empty on the distributed path).
-        Hooks::distributed ? Kokkos::View<const int*, CpMem>()
-                           : Kokkos::View<const int*, CpMem>(P.manifoldColor),
-        Hooks::distributed ? Kokkos::View<int*, CpMem>() : P.prevManifoldColor);
+    commitPairKeysLambda(P.pairLedger(), P.prevPairLedger(), P.commitPerm, nm,
+                         // Carry the per-manifold colour by pair key (single-GPU incremental
+                         // colouring warm start; empty on the distributed path).
+                         Hooks::distributed ? Kokkos::View<const int*, CpMem>()
+                                            : Kokkos::View<const int*, CpMem>(P.manifoldColor),
+                         Hooks::distributed ? Kokkos::View<int*, CpMem>() : P.prevManifoldColor);
     P.prevPairCount = nm;
   }
 }
@@ -1592,13 +1555,10 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
           gidSorted = gs;
           slotSorted = ss;
         }
-        scatterOrphanBanks(Kokkos::View<const unsigned long long*, CpMem>(P.prevPairKeys),
-                           Kokkos::View<const float*, CpMem>(P.prevRestBank),
-                           Kokkos::View<const float*, CpMem>(P.prevRestVPeak),
-                           Kokkos::View<const unsigned char*, CpMem>(P.prevMatched),
-                           P.prevPairCount, Kokkos::View<const float*, CpMem>(P.invMass),
-                           P.bodyOrphan, P.bodyOrphanVPeak, gidSorted, slotSorted,
-                           Hooks::distributed ? P.numReal : -1);
+        scatterOrphanBanks(
+            P.prevPairLedger(), Kokkos::View<const unsigned char*, CpMem>(P.prevMatched),
+            P.prevPairCount, Kokkos::View<const float*, CpMem>(P.invMass), P.bodyOrphan,
+            P.bodyOrphanVPeak, gidSorted, slotSorted, Hooks::distributed ? P.numReal : -1);
       }
     }
     markPersistentManifolds(P.manifolds, nm, P.realIndices, keyIdx, P.prevPairKeys, P.prevPairCount,
@@ -1614,10 +1574,10 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
       auto flags = Kokkos::subview(P.sideFlags, Kokkos::pair<int, int>(0, nm));
       Kokkos::deep_copy(flags, static_cast<unsigned char>(0));
     }
-    computeVn0(P.manifolds, nm, P.velPred, P.angVelPred, P.realIndices, P.growthRate, P.vn0, P.vt0,
+    computeVn0(P.manifolds, nm, P.bodyPred(), P.realIndices, P.growthRate, P.vn0, P.vt0,
                /*dedupTwins*/ !Hooks::distributed);
-    warmStartApply(P.manifolds, nm, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                   P.realIndices, P.lambdaAcc, P.lambdaT, /*dedupTwins*/ !Hooks::distributed);
+    warmStartApply(P.manifolds, nm, P.bodyState(), P.bodyPred(), P.realIndices, P.lambdaAcc,
+                   P.lambdaT, /*dedupTwins*/ !Hooks::distributed);
     // The warm impulses just moved every owned AND ghost body: the opening (§13.3 step 5)
     // reconciles them raw (known impulses), makes the global k_vel / k_pos and forwards the
     // owners' state, balance and k, so the first sweep reads a consistent ghost state. (An
@@ -1783,8 +1743,7 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
               : Kokkos::View<const unsigned char*, CpMem>();
   const bool legacyFriction = friction && !(usePersistPre && P.velocityUseGS);
   if (legacyFriction)
-    computePlaneLoad(P.contacts, nc, P.invMass, P.invInertia, P.velPred, P.angVelPred,
-                     P.planeFriction);
+    computePlaneLoad(P.contacts, nc, P.bodyState(), P.bodyPred(), P.planeFriction);
 
   // Colour the manifold graph ONCE (topology-only; reused across the sweeps), then normal
   // restitution as colored Gauss–Seidel: correct multi-contact dissipation with no count-averaging
@@ -1944,16 +1903,14 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
     countFrictionContacts(P.contacts, nc, P.realIndices, P.planeFriction);
     hooks.syncFrictionCounts(P);
     // World-frame inverse inertia at the phase's frozen orientation P.quat (§12 S15).
-    solveContactFriction(P.contacts, nc, P.invMass, P.invInertia, P.quat, P.velPred, P.angVelPred,
-                         P.realIndices, P.planeFriction, P.frictionDynamic, P.deltaVel,
-                         P.deltaAngVel);
+    solveContactFriction(P.contacts, nc, P.bodyState(), P.bodyPred(), P.realIndices,
+                         P.planeFriction, P.frictionDynamic, P.bodyDelta());
     applyVelocityDeltas(P.numParticles, P.velPred, P.angVelPred, P.deltaVel, P.deltaAngVel);
     if constexpr (Hooks::distributed)
       hooks.syncVelocities(P);  // publish the friction velocity update to the ghosts
   }
 
-  applyVelocityAndPredictPosition(P.numParticles, P.pos, P.invMass, P.vel, P.quat, P.velPred,
-                                  P.angVelPred, P.posPred, P.quatPred, P.angVel, P.dt);
+  applyVelocityAndPredictPosition(P.numParticles, P.bodyState(), P.bodyPred(), P.dt);
   if constexpr (Hooks::distributed)
     hooks.publishPositions(P);
 

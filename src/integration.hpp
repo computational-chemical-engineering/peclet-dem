@@ -114,9 +114,14 @@ inline void applyVelocityDeltas(int n, V3 velPred, V3 angVelPred, V3 deltaVel, V
 }
 
 /// Re-integration: persist solved velocity, trapezoidal position predict, quaternion integrate.
-inline void applyVelocityAndPredictPosition(int n, V3 pos, Vf invMass, V3 vel, V4 quat, V3 velPred,
-                                            V3 angVelPred, V3 posPred, V4 quatPred, V3 angVel,
+/// Reads and updates `bodies` (pos, invMass, vel, quat, angVel) and `pred` (all four).
+inline void applyVelocityAndPredictPosition(int n, const BodyState& bodies, const BodyPred& pred,
                                             float dt) {
+  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel;
+  const Vf invMass = bodies.invMass;
+  const V4 quat = bodies.quat;
+  const V3 velPred = pred.velPred, angVelPred = pred.angVelPred, posPred = pred.posPred;
+  const V4 quatPred = pred.quatPred;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::apply_vel_predict_pos", Kokkos::RangePolicy<CpExec>(space, 0, n),
@@ -172,9 +177,13 @@ inline void computeContactCounts(Kokkos::View<const ContactC*, CpMem> contacts, 
 /// Jacobi count-averaged apply of position/velocity deltas, then clear deltas + counts.
 /// averaged = false (the mass-split 'jacobi' diagnostic, docs/contact_solve_framework.md §3.1):
 /// the deltas are already true-mass corrections against copies of mass m / count, so the apply is
-/// a plain add (factor 1).
-inline void applyUpdates(int n, V3 posPred, V3 velPred, V3 deltaPos, V3 deltaVel,
-                         Vi constraintCounts, bool averaged = true) {
+/// a plain add (factor 1). Updates `pred` (posPred, velPred) from `delta` (deltaPos, deltaVel,
+/// constraintCounts).
+inline void applyUpdates(int n, const BodyPred& pred, const BodyDelta& delta,
+                         bool averaged = true) {
+  const V3 posPred = pred.posPred, velPred = pred.velPred;
+  const V3 deltaPos = delta.deltaPos, deltaVel = delta.deltaVel;
+  const Vi constraintCounts = delta.constraintCounts;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::apply_updates", Kokkos::RangePolicy<CpExec>(space, 0, n), KOKKOS_LAMBDA(int i) {
@@ -192,7 +201,11 @@ inline void applyUpdates(int n, V3 posPred, V3 velPred, V3 deltaPos, V3 deltaVel
 }
 
 /// Final commit: periodic wrap of the predicted position into the domain, commit position + quat.
-inline void finalCommit(int n, V3 pos, Vf invMass, V3 posPred, V4 quat, V4 quatPred, Domain dom) {
+/// Reads `bodies` (pos, invMass, quat) and `pred` (posPred, quatPred).
+inline void finalCommit(int n, const BodyState& bodies, const BodyPred& pred, Domain dom) {
+  const V3 pos = bodies.pos, posPred = pred.posPred;
+  const Vf invMass = bodies.invMass;
+  const V4 quat = bodies.quat, quatPred = pred.quatPred;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::final_commit", Kokkos::RangePolicy<CpExec>(space, 0, n), KOKKOS_LAMBDA(int i) {
@@ -233,8 +246,12 @@ struct KE2 {
     return *this;
   }
 };
-inline void applyThermostat(int numReal, V3 vel, Vf invMass, V3 angVel, V3 invInertia, V4 quat,
-                            double kB, double tau, double Ttarget, float dt) {
+/// Reads `bodies` (vel, invMass, angVel, invInertia, quat); rescales vel and angVel in place.
+inline void applyThermostat(int numReal, const BodyState& bodies, double kB, double tau,
+                            double Ttarget, float dt) {
+  const V3 vel = bodies.vel, angVel = bodies.angVel, invInertia = bodies.invInertia;
+  const Vf invMass = bodies.invMass;
+  const V4 quat = bodies.quat;
   CpExec space;
   KE2 sum;
   Kokkos::parallel_reduce(

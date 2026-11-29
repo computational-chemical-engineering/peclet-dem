@@ -151,17 +151,14 @@ int main(int argc, char** argv) {
       applyVelocityDeltas(P.numParticles, P.velPred, P.angVelPred, P.deltaVel, P.deltaAngVel);
 
       // 7. re-integrate (persist v, predict x, integrate q).
-      applyVelocityAndPredictPosition(P.numParticles, P.pos, P.invMass, P.vel, P.quat, P.velPred,
-                                      P.angVelPred, P.posPred, P.quatPred, P.angVel, P.dt);
+      applyVelocityAndPredictPosition(P.numParticles, P.bodyState(), P.bodyPred(), P.dt);
 
       // 8. position solve (one iteration): project + Jacobi count-average.
-      solvePosition(P.contacts, nc, P.invMass, P.posPred, P.quatPred, P.quat, P.invInertia,
-                    P.deltaPos, P.deltaQuat, P.constraintCounts, P.maxOverlap);
-      applyUpdates(P.numParticles, P.posPred, P.velPred, P.deltaPos, P.deltaVel,
-                   P.constraintCounts);
+      solvePosition(P.contacts, nc, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.maxOverlap);
+      applyUpdates(P.numParticles, P.bodyPred(), P.bodyDelta());
 
       // 9. final commit + periodic wrap.
-      finalCommit(P.numReal, P.pos, P.invMass, P.posPred, P.quat, P.quatPred, P.domain);
+      finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
     }
 
     // --- finiteness / boundedness guard ---

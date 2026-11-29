@@ -380,14 +380,11 @@ struct ManifoldEdges {
 /// across the velocity sweeps. Returns the number of colours used (0 if no active manifolds).
 inline int colorManifolds(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
                           Kokkos::View<const int*, CpMem> realIdx, int numReal,
-                          Kokkos::View<int*, CpMem> mColor,
-                          Kokkos::View<long long*, CpMem> bodyWinner,
-                          Kokkos::View<std::uint64_t*, CpMem> bodyMask, int& leftover,
-                          Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                          Kokkos::View<int*, CpMem> mColor, const ColorScratch& scratch,
+                          int& leftover, Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
                           SlotOverride ov = {}, bool dedupTwins = true, int vertexSpan = 0) {
   const ManifoldEdges edges{manifolds, realIdx, sleepMask, ov, sleepMask.extent(0) > 0, dedupTwins};
-  return colorEdges(edges, numManifolds, numReal, vertexSpan, mColor, bodyWinner, bodyMask,
-                    leftover);
+  return colorEdges(edges, numManifolds, numReal, vertexSpan, mColor, scratch, leftover);
 }
 
 /// Incremental (warm-started) manifold colouring for the single-GPU PGS path. Carry each surviving
@@ -406,14 +403,18 @@ inline int colorManifolds(Kokkos::View<const ManifoldC*, CpMem> manifolds, int n
 /// bypasses the carry entirely (fresh substep / colour-count-creep recompaction) — identical output
 /// to colorManifolds. Single-GPU only: under MPI migration a carried colour can cross into a
 /// neighbourhood it never arbitrated against, so the distributed path keeps the full recolour.
-inline int colorManifoldsIncremental(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const int*, CpMem> realIdx, int numReal,
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const int*, CpMem> prevColor, int prevCount, Kokkos::View<int*, CpMem> mColor,
-    Kokkos::View<long long*, CpMem> bodyWinner, Kokkos::View<std::uint64_t*, CpMem> bodyMask,
-    int& leftover, bool forceFull, Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
-    bool dedupTwins = true) {
+inline int colorManifoldsIncremental(Kokkos::View<const ManifoldC*, CpMem> manifolds,
+                                     int numManifolds, Kokkos::View<const int*, CpMem> realIdx,
+                                     int numReal, const CarriedColors& carried,
+                                     Kokkos::View<int*, CpMem> mColor, const ColorScratch& scratch,
+                                     int& leftover, bool forceFull,
+                                     Kokkos::View<const unsigned char*, CpMem> sleepMask = {},
+                                     bool dedupTwins = true) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = carried.keys;
+  const Kokkos::View<const int*, CpMem> prevColor = carried.color;
+  const int prevCount = carried.count;
+  const Kokkos::View<long long*, CpMem> bodyWinner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> bodyMask = scratch.bodyColorMask;
   leftover = 0;
   CpExec space;
   if (numManifolds <= 0 || numReal <= 0)
@@ -562,13 +563,12 @@ inline int colorManifoldsIncremental(
 /// the resting threshold), so fresh binary impacts reproduce the one-shot impulse exactly.
 
 /// Pre-solve approach velocity per manifold (the restitution bias), measured BEFORE the warm-start
-/// application. Same kinematics as the sweep kernel.
+/// application. Same kinematics as the sweep kernel. Reads `pred` (velPred, angVelPred).
 inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                       Kokkos::View<const float* [3], CpMem> velPred,
-                       Kokkos::View<const float* [3], CpMem> angVelPred,
-                       Kokkos::View<const int*, CpMem> realIdx, float growthRate,
-                       Kokkos::View<float*, CpMem> vn0, Kokkos::View<float* [3], CpMem> vt0,
-                       bool dedupTwins = true) {
+                       const BodyPred& pred, Kokkos::View<const int*, CpMem> realIdx,
+                       float growthRate, Kokkos::View<float*, CpMem> vn0,
+                       Kokkos::View<float* [3], CpMem> vt0, bool dedupTwins = true) {
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
@@ -633,15 +633,20 @@ inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numM
 ///    actually transmitted; a per-substep kinetic gate would miss the co-moving compression
 ///    plateau where vn0 ~ 0), minus the separation already delivered (pR — so a clean one-substep
 ///    binary impact nets exactly 0), minus what the sweep's release channel injected (restRel).
-inline void updateRestitutionBank(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-    Kokkos::View<const float*, CpMem> invMass, Kokkos::View<const float* [3], CpMem> invInertia,
-    Kokkos::View<const float* [4], CpMem> quat, Kokkos::View<const float* [3], CpMem> velPred,
-    Kokkos::View<const float* [3], CpMem> angVelPred, Kokkos::View<const int*, CpMem> realIdx,
-    float growthRate, float restitutionNormal, float restVelThreshold,
-    Kokkos::View<const float*, CpMem> vn0, Kokkos::View<const float*, CpMem> lambdaAcc,
-    Kokkos::View<const float*, CpMem> restRel, Kokkos::View<float*, CpMem> restBank,
-    Kokkos::View<float*, CpMem> restVPeak, bool dedupTwins = true) {
+/// Reads `bodies` (invMass, invInertia, quat) and `pred` (velPred, angVelPred).
+inline void updateRestitutionBank(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
+                                  const BodyState& bodies, const BodyPred& pred,
+                                  Kokkos::View<const int*, CpMem> realIdx, float growthRate,
+                                  float restitutionNormal, float restVelThreshold,
+                                  Kokkos::View<const float*, CpMem> vn0,
+                                  Kokkos::View<const float*, CpMem> lambdaAcc,
+                                  Kokkos::View<const float*, CpMem> restRel,
+                                  Kokkos::View<float*, CpMem> restBank,
+                                  Kokkos::View<float*, CpMem> restVPeak, bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::genInvMass;
   using detail::ld3;
   CpExec space;
@@ -761,14 +766,15 @@ inline void decayBodyOrphan(Kokkos::View<float*, CpMem> orphan,
 /// its owning rank's ledger (docs/mpi_momentum_conservation.md §4.6): a credit to a ghost endpoint
 /// is delivered to that body's owner by the velocity reverse at the next sync, and an endpoint
 /// that has left this rank's halo is not found (it gets the conservative half, and that half is
-/// dropped).
+/// dropped). Reads keys, restBank and restVPeak of the previous substep's ledger `prev`.
 inline void scatterOrphanBanks(
-    Kokkos::View<const unsigned long long*, CpMem> prevKeys,
-    Kokkos::View<const float*, CpMem> prevRestBank, Kokkos::View<const float*, CpMem> prevRestVPeak,
-    Kokkos::View<const unsigned char*, CpMem> matched, int prevCount,
+    const PairLedger& prev, Kokkos::View<const unsigned char*, CpMem> matched, int prevCount,
     Kokkos::View<const float*, CpMem> invMass, Kokkos::View<float*, CpMem> orphan,
     Kokkos::View<float*, CpMem> orphanVPeak, Kokkos::View<const int*, CpMem> gidSorted = {},
     Kokkos::View<const int*, CpMem> slotSorted = {}, int ownedLimit = -1) {
+  const Kokkos::View<const unsigned long long*, CpMem> prevKeys = prev.keys;
+  const Kokkos::View<const float*, CpMem> prevRestBank = prev.restBank;
+  const Kokkos::View<const float*, CpMem> prevRestVPeak = prev.restVPeak;
   // ownedLimit >= 0 (the distributed step: numReal): credit a dead entry only on the rank that
   // owns its LOWER-gid endpoint -- with symmetric visibility (§5.1) exactly the pair's owner, so
   // an entry carried on both endpoints' ranks (migration pack) is credited once
@@ -857,15 +863,17 @@ inline std::tuple<double, float, int> restBankStats(Kokkos::View<const float*, C
 /// to the floor), so the correct per-substep impulse is only the ~m g dt refill, accumulated from
 /// zero -- warm-applying last substep's chain impulse one-sidedly would inject the whole column
 /// weight as upward velocity (measured: instant crush + churn from the inconsistent ledger).
+/// `shock`: the persistence flags, predicted positions, gravity direction and grounded levels.
 inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                             Kokkos::View<const int*, CpMem> realIdx,
-                             Kokkos::View<const unsigned char*, CpMem> persistent,
-                             Kokkos::View<const unsigned char*, CpMem> grounded,
-                             Kokkos::View<const float* [3], CpMem> posPred,
-                             Kokkos::View<const float* [3], CpMem> velPred, F3 gHat, float riseThr,
+                             Kokkos::View<const int*, CpMem> realIdx, const ShockPropagation& shock,
+                             Kokkos::View<const float* [3], CpMem> velPred, float riseThr,
                              Kokkos::View<unsigned char*, CpMem> sideFlag,
                              Kokkos::View<const float*, CpMem> vn0, float approachThr,
                              bool dedupTwins = true) {
+  const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent,
+                                                  grounded = shock.grounded;
+  const Kokkos::View<const float* [3], CpMem> posPred = shock.posPred;
+  const F3 gHat = shock.gHat;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
@@ -899,15 +907,16 @@ inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
 }
 
 /// Apply the warm-start impulses up front (order-independent: fixed impulses, atomic adds).
+/// Reads `bodies` (invMass, invInertia, quat); updates `pred` (velPred, angVelPred) in place.
 inline void warmStartApply(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
-                           Kokkos::View<const float*, CpMem> invMass,
-                           Kokkos::View<const float* [3], CpMem> invInertia,
-                           Kokkos::View<const float* [4], CpMem> quat,
-                           Kokkos::View<float* [3], CpMem> velPred,
-                           Kokkos::View<float* [3], CpMem> angVelPred,
+                           const BodyState& bodies, const BodyPred& pred,
                            Kokkos::View<const int*, CpMem> realIdx,
                            Kokkos::View<const float*, CpMem> warmP,
                            Kokkos::View<float* [3], CpMem> warmT, bool dedupTwins = true) {
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
+  const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
+  const Kokkos::View<float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
   using detail::ld3;
   CpExec space;
   Kokkos::parallel_for(
@@ -1534,49 +1543,51 @@ struct PGSManifoldSweep {
   }
 };
 
+/// The bodies a velocity sweep reads and updates in place: mass data and orientation, the
+/// predicted velocities, the canonical velocity slot realIdx and the hub-copy slot overrides
+/// (`ov`, §4.4; empty = realIdx).
+struct VelocitySweepBodies {
+  Kokkos::View<const float*, CpMem> invMass;
+  Kokkos::View<const float* [3], CpMem> invInertia;
+  Kokkos::View<const float* [4], CpMem> quat;
+  Kokkos::View<float* [3], CpMem> velPred;
+  Kokkos::View<float* [3], CpMem> angVelPred;
+  Kokkos::View<const int*, CpMem> realIdx;
+  SlotOverride ov = {};
+};
+
+/// Event-level (Poisson) restitution views, all empty when the model is off.
+struct PoissonBankViews {
+  Kokkos::View<float*, CpMem> bank, rel;
+  Kokkos::View<const float*, CpMem> vPeak;
+  Kokkos::View<float*, CpMem> orphan, orphanPeak;  // orphanPeak writable (the copies' seeds/folds)
+};
+
 /// Build the shared per-manifold sweep functor (the colored launch loop, the fused kernels and
 /// the fused multilevel iteration loop all run this one body). maxApproachQS empty => aliased
-/// to maxApproach (the duplicate atomic_max is idempotent).
+/// to maxApproach (the duplicate atomic_max is idempotent). `bank`: the Poisson restitution
+/// views (PGSManifoldSweep's restBank .. restOrphanVPeak).
 inline PGSManifoldSweep makePGSManifoldSweep(
-    Kokkos::View<const ManifoldC*, CpMem> manifolds, Kokkos::View<const float*, CpMem> invMass,
-    Kokkos::View<const float* [3], CpMem> invInertia, Kokkos::View<const float* [4], CpMem> quat,
-    Kokkos::View<float* [3], CpMem> velPred, Kokkos::View<float* [3], CpMem> angVelPred,
-    Kokkos::View<const int*, CpMem> realIdx, float growthRate, float restitutionNormal,
-    float restVelThreshold, Kokkos::View<float, CpMem> maxApproach,
-    Kokkos::View<float, CpMem> maxApproachQS, Kokkos::View<float*, CpMem> lambdaAcc,
-    Kokkos::View<const float*, CpMem> vn0, Kokkos::View<const unsigned char*, CpMem> sideFlag,
-    Kokkos::View<float* [3], CpMem> lambdaT, float frictionDynamic,
-    Kokkos::View<const float* [3], CpMem> vt0, float restitutionTangent,
-    Kokkos::View<const float*, CpMem> posImpulse, Kokkos::View<float*, CpMem> restBank,
-    Kokkos::View<float*, CpMem> restRel, Kokkos::View<const float*, CpMem> restVPeak,
-    Kokkos::View<float*, CpMem> restOrphan, Kokkos::View<const float*, CpMem> restOrphanVPeak,
-    SlotOverride ov = {}) {
-  return PGSManifoldSweep{manifolds,
-                          invMass,
-                          invInertia,
-                          quat,
-                          velPred,
-                          angVelPred,
-                          realIdx,
-                          growthRate,
-                          restitutionNormal,
-                          restVelThreshold,
-                          maxApproach,
-                          maxApproachQS.data() ? maxApproachQS : maxApproach,
-                          lambdaAcc,
-                          vn0,
-                          sideFlag,
-                          lambdaT,
-                          frictionDynamic,
-                          vt0,
-                          restitutionTangent,
-                          posImpulse,
-                          restBank,
-                          restRel,
-                          restVPeak,
-                          restOrphan,
-                          restOrphanVPeak,
-                          ov};
+    Kokkos::View<const ManifoldC*, CpMem> manifolds, const VelocitySweepBodies& bodies,
+    float growthRate, float restitutionNormal, float restVelThreshold,
+    Kokkos::View<float, CpMem> maxApproach, Kokkos::View<float, CpMem> maxApproachQS,
+    Kokkos::View<float*, CpMem> lambdaAcc, Kokkos::View<const float*, CpMem> vn0,
+    Kokkos::View<const unsigned char*, CpMem> sideFlag, Kokkos::View<float* [3], CpMem> lambdaT,
+    float frictionDynamic, Kokkos::View<const float* [3], CpMem> vt0, float restitutionTangent,
+    Kokkos::View<const float*, CpMem> posImpulse, const PoissonBankViews& bank) {
+  return PGSManifoldSweep{manifolds,          bodies.invMass,
+                          bodies.invInertia,  bodies.quat,
+                          bodies.velPred,     bodies.angVelPred,
+                          bodies.realIdx,     growthRate,
+                          restitutionNormal,  restVelThreshold,
+                          maxApproach,        maxApproachQS.data() ? maxApproachQS : maxApproach,
+                          lambdaAcc,          vn0,
+                          sideFlag,           lambdaT,
+                          frictionDynamic,    vt0,
+                          restitutionTangent, posImpulse,
+                          bank.bank,          bank.rel,
+                          bank.vPeak,         bank.orphan,
+                          bank.orphanPeak,    bodies.ov};
 }
 
 /// Returns true when the sweep (or, with `loop`, the whole iteration loop) was submitted;
@@ -1791,19 +1802,6 @@ struct ColoredManifolds {
   int numManifolds;
   Kokkos::View<const int*, CpMem> mColor;
   int numColors;
-};
-
-/// The bodies a velocity sweep reads and updates in place: mass data and orientation, the
-/// predicted velocities, the canonical velocity slot realIdx and the hub-copy slot overrides
-/// (`ov`, §4.4; empty = realIdx).
-struct VelocitySweepBodies {
-  Kokkos::View<const float*, CpMem> invMass;
-  Kokkos::View<const float* [3], CpMem> invInertia;
-  Kokkos::View<const float* [4], CpMem> quat;
-  Kokkos::View<float* [3], CpMem> velPred;
-  Kokkos::View<float* [3], CpMem> angVelPred;
-  Kokkos::View<const int*, CpMem> realIdx;
-  SlotOverride ov = {};
 };
 
 /// World-frame angular velocity change of an angular impulse `jang` on a body with diagonal
