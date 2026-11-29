@@ -160,9 +160,8 @@ inline void demStep(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
 
-  predictVelocity(P.numReal, P.pos, P.invMass, P.vel, P.quat, P.angVel, P.invInertia, P.posPred,
-                  P.quatPred, P.velPred, P.angVelPred, P.deltaPos, P.deltaQuat, P.deltaVel,
-                  P.deltaAngVel, P.constraintCounts, P.gravity, P.dt, P.extForce, P.extTorque);
+  predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
+                  P.extForce, P.extTorque);
 
   // Island sleeping (single-GPU statics, opt-in, gravity on, no external drag): freeze the
   // currently-asleep bodies so gravity/prediction do not move them; the wake pass + both-asleep
@@ -197,8 +196,7 @@ inline void demStep(Particles& P) {
   // calculate_capacity). Without it a Simulation(numReal) leaves capacity==numReal, so every ghost
   // overflows P.capacity in generateGhosts and cross-boundary contacts are never detected.
   P.ensureCapacity(calculateGhostCapacity(P.numReal, P.domain, ghostBand));
-  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.pos, P.invMass, P.posPred, P.vel,
-                 P.velPred, P.quat, P.quatPred, P.angVel, P.angVelPred, P.scale, P.shapeId,
+  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.bodyState(), P.bodyPred(),
                  P.realIndices, P.topGhost, P.gid, P.materialId);
   P.numParticles = readInt(P.topGhost);
   if (P.numParticles > P.numReal) {
@@ -301,8 +299,7 @@ inline float computeOverlaps(Particles& P) {
   // Match demStep: ensure ghost-boundary-layer headroom so cross-boundary overlaps are counted (a
   // Simulation(numReal) otherwise has capacity==numReal and every ghost overflows). See demStep.
   P.ensureCapacity(calculateGhostCapacity(P.numReal, P.domain, ghostBand));
-  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.pos, P.invMass, P.posPred, P.vel,
-                 P.velPred, P.quat, P.quatPred, P.angVel, P.angVelPred, P.scale, P.shapeId,
+  generateGhosts(P.numReal, P.capacity, P.domain, ghostBand, P.bodyState(), P.bodyPred(),
                  P.realIndices, P.topGhost, P.gid, P.materialId);
   P.numParticles = readInt(P.topGhost);
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numParticles);

@@ -447,11 +447,13 @@ inline void matchMlLevelGroups(CpExec& space, const MlEligibility& elig,
 /// level's colour count in H.numColors.
 /// Same round-based random-priority arbitration as colorManifolds, endpoints = groups.
 /// Committed colours land in this level's 6-bit slot of colorPacked (63 stays = skip).
+/// `scratch` (bodyWinner, bodyColorMask) is indexed by group.
 inline void colorMlLevelManifolds(CpExec& space, const MlEligibility& elig,
                                   Kokkos::View<const int*, CpMem> realIdx, const MlScratch& S,
-                                  Kokkos::View<long long*, CpMem> winner,
-                                  Kokkos::View<std::uint64_t*, CpMem> colorMask, int ngNew, int lvl,
+                                  const ColorScratch& scratch, int ngNew, int lvl,
                                   ContactHierarchy& H) {
+  const Kokkos::View<long long*, CpMem> winner = scratch.bodyWinner;
+  const Kokkos::View<std::uint64_t*, CpMem> colorMask = scratch.bodyColorMask;
   const auto& manifolds = elig.manifolds;
   const int numManifolds = elig.numManifolds;
   const auto& mColor = elig.mColor;
@@ -557,9 +559,8 @@ inline void colorMlLevelManifolds(CpExec& space, const MlEligibility& elig,
 inline ContactHierarchy buildContactHierarchy(
     const MlEligibility& elig, Kokkos::View<const int*, CpMem> realIdx,
     Kokkos::View<const float*, CpMem> invMass, int numReal, MlScratch& S,
-    Kokkos::View<long long*, CpMem> winner, Kokkos::View<std::uint64_t*, CpMem> colorMask,
-    bool excludeImmovable = false, Kokkos::View<const unsigned char*, CpMem> asleep = {},
-    const MlBodyViews& body = {}) {
+    const ColorScratch& scratch, bool excludeImmovable = false,
+    Kokkos::View<const unsigned char*, CpMem> asleep = {}, const MlBodyViews& body = {}) {
   ContactHierarchy H;
   CpExec space;
   if (elig.numManifolds <= 0 || numReal <= 0)
@@ -592,7 +593,7 @@ inline ContactHierarchy buildContactHierarchy(
       break;  // pool exhausted (matching stalled repeatedly) -- use what we have
     // ---- greedy random-priority matching on the current group graph ----
     matchMlLevelGroups(space, elig, realIdx, invMass, excludeImmovable, asleep, haveAsleep, S,
-                       winner, ngPrev);
+                       scratch.bodyWinner, ngPrev);
     // ---- compact new group ids: matched pair -> one id (leader = smaller), singleton keeps ----
     int ngNew = 0;
     {
@@ -652,7 +653,7 @@ inline ContactHierarchy buildContactHierarchy(
       buildMlLevelGeometry(S, groupOff, ngNew, numReal, elig.posPred, invMass, body.quat,
                            body.invIc);
     // ---- colour the crossing manifolds of this level on the group graph ----
-    colorMlLevelManifolds(space, elig, realIdx, S, winner, colorMask, ngNew, lvl, H);
+    colorMlLevelManifolds(space, elig, realIdx, S, scratch, ngNew, lvl, H);
     H.groupOff.push_back(groupOff);
     H.numGroups.push_back(ngNew);
     H.parentOff.push_back(parentOff);

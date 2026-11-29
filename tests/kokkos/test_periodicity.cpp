@@ -111,8 +111,18 @@ int main(int argc, char** argv) {
     Kokkos::View<int, CpMem> top("top");
     Kokkos::deep_copy(top, numReal);
 
-    generateGhosts(numReal, capacity, dom, skin, pos, invMass, posPred, vel, velPred, quat,
-                   quatPred, angVel, angVelPred, scale, shapeId, realIdx, top);
+    generateGhosts(
+        numReal, capacity, dom, skin,
+        BodyState{.pos = pos,
+                  .vel = vel,
+                  .quat = quat,
+                  .angVel = angVel,
+                  .invMass = invMass,
+                  .scale = scale,
+                  .shapeId = shapeId},
+        BodyPred{
+            .posPred = posPred, .velPred = velPred, .quatPred = quatPred, .angVelPred = angVelPred},
+        realIdx, top);
 
     int total = 0;
     Kokkos::deep_copy(total, top);

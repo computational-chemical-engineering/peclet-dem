@@ -949,8 +949,8 @@ class Simulation : public ShapeRegistry {
   // SDF grid (get_sdf_grid): Eikonal reconstruction over the domain, flat x-fastest, negative
   // inside solid.
   std::vector<float> getSdfGrid(int rx, int ry, int rz) {
-    return peclet::dem::generateSdf(rx, ry, rz, P_.domain.min, P_.domain.max, P_.numReal, P_.pos,
-                                    P_.quat, P_.scale, P_.shapeId, P_.shapes, P_.domain.periodic_x,
+    return peclet::dem::generateSdf(rx, ry, rz, P_.domain.min, P_.domain.max, P_.numReal,
+                                    P_.bodyState(), P_.shapes, P_.domain.periodic_x,
                                     P_.domain.periodic_y, P_.domain.periodic_z, P_.sdfGrid,
                                     P_.globalScale);
   }

@@ -523,16 +523,23 @@ inline float hertzMaxDisp2(int numReal, Kokkos::View<const float* [3], CpMem> po
 /// spring acts at the load-weighted patch centroid, bounded by mu * (sum of point spring forces).
 /// R* combines per-shape CONTACT radii (Hertz curvature is undefined at faces/edges -- this is
 /// the standard point-spring approximation; spheres use their true radii via params.x).
-inline void hertzShapePairForces(
-    Kokkos::View<const int* [2], CpMem> pairs, int numPairs,
-    Kokkos::View<const float* [3], CpMem> pos, Kokkos::View<const float* [4], CpMem> quat,
-    Kokkos::View<const float* [3], CpMem> vel, Kokkos::View<const float* [3], CpMem> angVel,
-    Kokkos::View<const float*, CpMem> scale, ScalarI shapeId,
-    Kokkos::View<const ShapeDesc*, CpMem> shapes, ShellView shell, GridView sdfGrid,
-    float globalScale, float contactRadiusFrac, Kokkos::View<const float*, CpMem> invMass,
-    const HertzMaterials& mat, float dt, Kokkos::View<float* [3], CpMem> xi,
-    Kokkos::View<float*, CpMem> snPrev, Kokkos::View<float* [3], CpMem> force,
-    Kokkos::View<float* [3], CpMem> torque) {
+/// `bodies`: rad is not read; `shp`: hasShapes is not read (this is the shape path).
+inline void hertzShapePairForces(Kokkos::View<const int* [2], CpMem> pairs, int numPairs,
+                                 const HertzBodies& bodies, const HertzShapes& shp,
+                                 GridView sdfGrid, const HertzMaterials& mat, float dt,
+                                 Kokkos::View<float* [3], CpMem> xi,
+                                 Kokkos::View<float*, CpMem> snPrev,
+                                 Kokkos::View<float* [3], CpMem> force,
+                                 Kokkos::View<float* [3], CpMem> torque) {
+  const Kokkos::View<const float* [3], CpMem> pos = bodies.pos, vel = bodies.vel,
+                                              angVel = bodies.angVel;
+  const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
+  const Kokkos::View<const float* [4], CpMem> quat = shp.quat;
+  const Kokkos::View<const float*, CpMem> scale = shp.scale;
+  const ScalarI shapeId = shp.shapeId;
+  const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
+  const ShellView shell = shp.shell;
+  const float globalScale = shp.globalScale, contactRadiusFrac = shp.contactRadiusFrac;
   const MatIdView matId = mat.matId;
   const PairTableView pairTable = mat.pairTable;
   const float eGlobal = mat.eGlobal, muGlobal = mat.muGlobal;

@@ -25,12 +25,16 @@ namespace peclet::dem {
 /// `globalScale` multiplies every per-particle `scale`, exactly as the narrow-phase does
 /// (narrowphase.hpp: `effScale = scale(i) * globalScale`). It defaults to 1 so existing callers are
 /// unchanged; passing the simulation's real value is what makes the exported field agree with the
-/// simulated geometry.
+/// simulated geometry. Reads `bodies` (pos, quat, scale, shapeId).
 inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, int numReal,
-                                      PosView pos, QuatView quat, ScalarF scale, ScalarI shapeId,
+                                      const BodyState& bodies,
                                       Kokkos::View<const ShapeDesc*, CpMem> shapes, bool px,
                                       bool py, bool pz, GridView sdfGrid = GridView{},
                                       float globalScale = 1.0f) {
+  const PosView pos = bodies.pos;
+  const QuatView quat = bodies.quat;
+  const ScalarF scale = bodies.scale;
+  const ScalarI shapeId = bodies.shapeId;
   CpExec space;
   const long total = (long)rx * ry * rz;
   const F3 origin = dmin;

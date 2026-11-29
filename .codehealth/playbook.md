@@ -50,16 +50,24 @@ Evidence from `codehealth stats` over dem-s1..s8 (38 records, 2026-11-15):
   `--param=inline-unit-growth=400` on both sides (Desk dem-gfma-rule A): at GCC's default budget 7 of the 19
   tries flipped 2-4 of the 9 cases through TU-wide inlining in dem_bindings.cpp although no XPBD code changed;
   the raised budget gave 9/9 on every step.
-  **When not (cpp@1, tool 0.4.0):** lizard names every `Kokkos::View<...> x` parameter `Kokkos`, so the captures
-  metric counts a View parameter 0 times and the same View unpacked to a local once. Unpacking a kernel whose
-  true capture count exceeds 12 raises zone-K debt and the ratchet refuses it (solveVelocity captures 12 -> 16,
-  K 167.7 -> 169.7; hertzShapePairForces K +1.5). Left for that reason: solveVelocity, solveVelocityColoredGS,
-  updateRestitutionBank, hertzShapePairForces, hertzPairForces/hertzWallForces (rest), gatherWarmLambda,
-  detectContacts/WallSdf/Boundary, predictVelocity, generateGhosts, generateSdf, colorMlLevelManifolds,
-  markCopySeeds, foldCopies, haloPackGather/UnpackGather, haloVelocityM*, haloPackOpeningIncrement. Run the
-  ratchet (it reads the working tree) before building a step. Also left: launchers whose remaining parameters
-  form no group of the vocabulary (a one-function bundle is the recipe's "when not"), `__global__`/`__device__`
-  kernel signatures, and anything reachable from dem_bindings.cpp.
+  Segment 4 (2026-11-29, branch view-structs-2 off 766e6c1, profile cpp@2 / tool 0.4.1.dev51, steps 20-26):
+  7 tries, 7 accepted: solveVelocity (the parked pair, cherry-picked), gatherWarmLambda + updateRestitutionBank
+  (`PairLedger` prev/current), hertzShapePairForces (`HertzBodies`/`HertzShapes`), predictVelocity
+  (`BodyState`/`BodyPred`/`BodyDelta`, 20 -> 8), generateGhosts (19 -> 10), generateSdf, colorMlLevelManifolds +
+  buildContactHierarchy (`ColorScratch`). Every step: gate 13/13 bitwise, SASS S0 only, G-fma at the raised
+  budget 9/9 and br-fma 17/17; default-budget G-fma 9/9 on all seven. state_hash does not reach generateSdf:
+  a get_sdf_grid sha256 on a periodic sphere bed was compared base vs head on both host builds (identical).
+  Under cpp@2: params debt over the WO-42 targets 352 -> 337, debt 1047.6 -> 1022.8, brains 3 -> 3.
+  **When not (cpp@1 only, tool 0.4.0; fixed in cpp@2):** cpp@1 counted a `Kokkos::View` parameter 0 times as a
+  capture and the same View unpacked to a local once, so unpacking a kernel with more than 12 true captures
+  raised zone-K debt. cpp@2 counts the parameter; unpacking leaves K unchanged or lower (solveVelocity
+  K 152.2 -> 151.7). Run the ratchet (it reads the working tree) before building a step. Still left, because
+  the remaining parameters form no group of the vocabulary (a one-function bundle is the recipe's "when not"):
+  solveVelocityColoredGS, hertzPairForces/hertzWallForces (force/torque), detectContacts/WallSdf/Boundary (the
+  pose is posPred/quatPred or pos/quat next to the shape registry: no struct holds that set),
+  markCopySeeds/foldCopies (x/w are the position or the velocity iterate), haloPack/UnpackGather,
+  haloVelocityM* and haloPackOpeningIncrement (rows/nRows; owner seeds have no peak); also
+  `__global__`/`__device__` kernel signatures and anything reachable from dem_bindings.cpp.
 - host-state-owner: 6/6 accepted (S7 B1–B6), mean drop 10.5, 0 % relocated; demSolveContacts 87.7 -> 21.2, out of brain.
 - device-helper-extraction: 3 tries, 2 accepted, 1 review-reject (G-sass: `hertzWallModuli` turned 4 IMAD.WIDE into IMAD.WIDE.U32); mean drop 2.3.
 - device-split-solveone (S7 A1–A3, logged under that id): 3/3 landed, mean drop 13.8; the A2/A3/A4 seams that failed G-fma were not committed (see anti-patterns).

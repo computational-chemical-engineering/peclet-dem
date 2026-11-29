@@ -151,7 +151,8 @@ int main(int argc, char** argv) {
 
     // restVelThreshold = 0: every approaching contact keeps the prescribed restitution — the
     // pre-threshold semantics this host reference encodes.
-    solveVelocity(dMan, M, dInvMass, dInvI, dQuat, dVel, dAng, dReal, growthRate, restitution,
+    solveVelocity(dMan, M, BodyState{.quat = dQuat, .invMass = dInvMass, .invInertia = dInvI},
+                  BodyPred{.velPred = dVel, .angVelPred = dAng}, dReal, growthRate, restitution,
                   /*restVelThreshold=*/0.0f, dDV, dDW, dCounts);
 
     std::vector<float> gdv(3 * N), gdw(3 * N);

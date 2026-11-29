@@ -41,10 +41,19 @@ KOKKOS_INLINE_FUNCTION void st4(const V4& v, int i, F4 a) {
 }  // namespace detail
 
 /// Predict velocity (gravity + gyroscopic precession), speculative position, and clear all deltas.
-inline void predictVelocity(int n, V3 pos, Vf invMass, V3 vel, V4 quat, V3 angVel, V3 invInertia,
-                            V3 posPred, V4 quatPred, V3 velPred, V3 angVelPred, V3 deltaPos,
-                            V4 deltaQuat, V3 deltaVel, V3 deltaAngVel, Vi constraintCounts,
-                            F3 gravity, float dt, V3 extForce, V3 extTorque) {
+/// Reads `bodies` (pos, invMass, vel, quat, angVel, invInertia), writes `pred` and clears `delta`.
+inline void predictVelocity(int n, const BodyState& bodies, const BodyPred& pred,
+                            const BodyDelta& delta, F3 gravity, float dt, V3 extForce,
+                            V3 extTorque) {
+  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel,
+           invInertia = bodies.invInertia;
+  const Vf invMass = bodies.invMass;
+  const V4 quat = bodies.quat;
+  const V3 posPred = pred.posPred, velPred = pred.velPred, angVelPred = pred.angVelPred;
+  const V4 quatPred = pred.quatPred;
+  const V3 deltaPos = delta.deltaPos, deltaVel = delta.deltaVel, deltaAngVel = delta.deltaAngVel;
+  const V4 deltaQuat = delta.deltaQuat;
+  const Vi constraintCounts = delta.constraintCounts;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::predict_velocity", Kokkos::RangePolicy<CpExec>(space, 0, n),

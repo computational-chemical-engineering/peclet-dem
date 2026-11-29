@@ -118,9 +118,22 @@ int main(int argc, char** argv) {
     // --- device sequence ---
     V3 extF = mk3("extF", efx, efy, efz);  // CFD-DEM drag buffer
     V3 extT = mk3("extT", etx, ety, etz);  // resolved-CFD-DEM couple (world frame)
-    predictVelocity(N, pos, invMass, vel, quat, angVel, invI, posPred, quatPred, velPred,
-                    angVelPred, deltaPos, deltaQuat, deltaVel, deltaAngVel, cc, gravity, dt, extF,
-                    extT);
+    predictVelocity(
+        N,
+        BodyState{.pos = pos,
+                  .vel = vel,
+                  .quat = quat,
+                  .angVel = angVel,
+                  .invMass = invMass,
+                  .invInertia = invI},
+        BodyPred{
+            .posPred = posPred, .velPred = velPred, .quatPred = quatPred, .angVelPred = angVelPred},
+        BodyDelta{.deltaPos = deltaPos,
+                  .deltaQuat = deltaQuat,
+                  .deltaVel = deltaVel,
+                  .deltaAngVel = deltaAngVel,
+                  .constraintCounts = cc},
+        gravity, dt, extF, extT);
     // inject delta velocities
     {
       auto h = Kokkos::create_mirror_view(deltaVel);
