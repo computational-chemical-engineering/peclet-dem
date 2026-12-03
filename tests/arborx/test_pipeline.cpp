@@ -134,8 +134,8 @@ int main(int argc, char** argv) {
       Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
       detectContacts(P.pairs, np, P.pos, P.quat, P.contactShapes(), margin, P.contacts,
                      P.contactCount, P.maxOverlap);
-      detectBoundary(P.numReal, P.numPlanes, P.pos, P.quat, P.scale, P.shapeId, P.shapes, P.shell,
-                     P.planes, P.globalScale, margin, P.contacts, P.contactCount, P.maxOverlap);
+      detectBoundary(P.numReal, P.numPlanes, P.pos, P.quat, P.contactShapes(), P.planes, margin,
+                     P.contacts, P.contactCount, P.maxOverlap);
       const int nc = readi(P.contactCount);
 
       // 5. reduce to manifolds.

@@ -154,8 +154,8 @@ int main(int argc, char** argv) {
 
     const ContactShapes shp{scale, shapeId, dShapes, shell, globalScale};
     detectContacts(pairs, numPairs, pos, quat, shp, margin, dContacts, dCount, dMaxOv);
-    detectBoundary(N, static_cast<int>(planes.size()), pos, quat, scale, shapeId, dShapes, shell,
-                   dPlanes, globalScale, margin, dContacts, dCount, dMaxOv);
+    detectBoundary(N, static_cast<int>(planes.size()), pos, quat, shp, dPlanes, margin, dContacts,
+                   dCount, dMaxOv);
 
     int nc = 0;
     Kokkos::deep_copy(nc, dCount);
