@@ -109,6 +109,7 @@ struct Particles {
     return {pos, vel, quat, angVel, invMass, invInertia, scale, shapeId};
   }
   BodyPred bodyPred() const { return {posPred, velPred, quatPred, angVelPred}; }
+  ContactShapes contactShapes() const { return {scale, shapeId, shapes, shell, globalScale}; }
   BodyDelta bodyDelta() const {
     return {deltaPos, deltaQuat, deltaVel, deltaAngVel, constraintCounts};
   }

@@ -108,6 +108,19 @@ using ScalarI = Kokkos::View<const int*, CpMem>;
 using ShellView = Kokkos::View<const float* [3], CpMem>;
 using GridView = Kokkos::View<const float*, CpMem>;
 
+/// What contact detection reads about the bodies' shapes (Particles::contactShapes()): per-particle
+/// scale and shape id, the shape registry and its shell points, and the global scale
+/// (canonical->world size = scale(i) * globalScale). The pose is not part of it: the detectors take
+/// it separately (the predicted pose in the step). Views held by value; a launcher unpacks the
+/// members into by-value locals before its kernel (playbook launch-params-struct).
+struct ContactShapes {
+  ScalarF scale;
+  ScalarI shapeId;
+  Kokkos::View<const ShapeDesc*, CpMem> shapes;
+  ShellView shell;
+  float globalScale;
+};
+
 KOKKOS_INLINE_FUNCTION F3 loadF3(PosView v, int i) {
   return F3{v(i, 0), v(i, 1), v(i, 2)};
 }
@@ -393,14 +406,18 @@ inline void detectContacts(Kokkos::View<const int* [2], CpMem> pairs, int numPai
 /// sweep. bodyB = wallContactId(wallIdBase + wallIndex), wallIdBase = numPlanes (a boundary, like a
 /// plane); the wall surface point is stored in rB for the position solve's plane-linearised
 /// non-penetration constraint.
-inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat, ScalarF scale,
-                          ScalarI shapeId, Kokkos::View<const ShapeDesc*, CpMem> shapes,
-                          ShellView shell, Kokkos::View<const WallSdf*, CpMem> walls,
-                          GridView wallGrid, float globalScale, float margin,
+inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
+                          const ContactShapes& shp, Kokkos::View<const WallSdf*, CpMem> walls,
+                          GridView wallGrid, float margin,
                           Kokkos::View<ContactC*, CpMem> outContacts,
                           Kokkos::View<int, CpMem> outCount, Kokkos::View<float, CpMem> maxOverlap,
                           MatIdView matId = MatIdView{}, PairTableView pairTable = PairTableView{},
                           int wallIdBase = 0) {
+  const ScalarF scale = shp.scale;
+  const ScalarI shapeId = shp.shapeId;
+  const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
+  const ShellView shell = shp.shell;
+  const float globalScale = shp.globalScale;
   CpExec space;
   const int maxContacts = static_cast<int>(outContacts.extent(0));
   Kokkos::parallel_for(

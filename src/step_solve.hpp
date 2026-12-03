@@ -126,10 +126,9 @@ inline int narrowPhaseGrow(Particles& P, int np, float margin) {
                    P.shell, P.planes, P.globalScale, margin, P.contacts, P.contactCount,
                    P.maxOverlap);
     if (P.numWalls > 0)
-      detectWallSdf(P.numReal, P.numWalls, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes,
-                    P.shell, P.walls, P.wallGrid, P.globalScale, margin, P.contacts, P.contactCount,
-                    P.maxOverlap, P.materialId, P.pairMaterials,
-                    /*wallIdBase=*/P.numPlanes);
+      detectWallSdf(P.numReal, P.numWalls, P.posPred, P.quatPred, P.contactShapes(), P.walls,
+                    P.wallGrid, margin, P.contacts, P.contactCount, P.maxOverlap, P.materialId,
+                    P.pairMaterials, /*wallIdBase=*/P.numPlanes);
     return readInt(P.contactCount);
   };
   int nc = detect();
