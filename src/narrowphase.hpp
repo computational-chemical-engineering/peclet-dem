@@ -522,13 +522,16 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
 /// Per-real-particle contacts against explicit planes (point-shell shapes test each surface point;
 /// analytic spheres use centre-minus-radius). bodyB = wallContactId(planeIndex); plane anchor in
 /// rB.
-inline void detectBoundary(int numReal, int numPlanes, PosView pos, QuatView quat, ScalarF scale,
-                           ScalarI shapeId, Kokkos::View<const ShapeDesc*, CpMem> shapes,
-                           ShellView shell, Kokkos::View<const PlaneP*, CpMem> planes,
-                           float globalScale, float margin,
-                           Kokkos::View<ContactC*, CpMem> outContacts,
+inline void detectBoundary(int numReal, int numPlanes, PosView pos, QuatView quat,
+                           const ContactShapes& shp, Kokkos::View<const PlaneP*, CpMem> planes,
+                           float margin, Kokkos::View<ContactC*, CpMem> outContacts,
                            Kokkos::View<int, CpMem> outCount,
                            Kokkos::View<float, CpMem> maxOverlap) {
+  const ScalarF scale = shp.scale;
+  const ScalarI shapeId = shp.shapeId;
+  const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
+  const ShellView shell = shp.shell;
+  const float globalScale = shp.globalScale;
   CpExec space;
   const int maxContacts = static_cast<int>(outContacts.extent(0));
   Kokkos::parallel_for(
