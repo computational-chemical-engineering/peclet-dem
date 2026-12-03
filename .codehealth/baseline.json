@@ -10,27 +10,27 @@
   "profiles": {
    "cpp": "cpp@2"
   },
-  "config": "b2e57a765cc197d9b347808a610327f17b26d1f5:.codehealth/config.toml",
-  "repo": "dem-view-structs2",
-  "ref": "b2e57a765cc197d9b347808a610327f17b26d1f5",
+  "config": "552b19492d3cf520eaf7f3955c2f84e3839ae4c0:.codehealth/config.toml",
+  "repo": "dem-view-structs3",
+  "ref": "552b19492d3cf520eaf7f3955c2f84e3839ae4c0",
   "schema": 1
  },
  "totals": {
   "files": 47,
-  "functions": 900,
-  "nloc": 15704,
-  "debt": 1022.75,
-  "debt_per_kloc": 65.13,
+  "functions": 901,
+  "nloc": 15720,
+  "debt": 1019.75,
+  "debt_per_kloc": 64.87,
   "health": 6.29,
   "functions_with_debt": 180,
   "brain_functions": 3,
   "file_smells": 15,
   "errors": 0,
   "headline": {
-   "score": 7.62,
-   "debt": 903.75,
-   "fn_nloc": 12771,
-   "debt_per_kloc": 70.77,
+   "score": 7.63,
+   "debt": 900.75,
+   "fn_nloc": 12780,
+   "debt_per_kloc": 70.48,
    "k": 260.0,
    "exclude_zones": []
   }
@@ -5991,21 +5991,21 @@
   },
   "src/narrowphase.hpp": {
    "path": "src/narrowphase.hpp",
-   "nloc": 397,
+   "nloc": 414,
    "error": null,
-   "debt": 51.85,
+   "debt": 48.85,
    "file_smells": [
     "duplication"
    ],
-   "dup_fraction": 0.262,
-   "dup_lines": 104,
+   "dup_fraction": 0.309,
+   "dup_lines": 128,
    "health": 5.7,
    "functions": [
     {
      "name": "peclet::dem::loadF3",
      "qualname": "src/narrowphase.hpp::peclet::dem::loadF3",
-     "line": 111,
-     "end_line": 113,
+     "line": 124,
+     "end_line": 126,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6019,8 +6019,8 @@
     {
      "name": "peclet::dem::loadF4",
      "qualname": "src/narrowphase.hpp::peclet::dem::loadF4",
-     "line": 114,
-     "end_line": 116,
+     "line": 127,
+     "end_line": 129,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6034,8 +6034,8 @@
     {
      "name": "peclet::dem::sampleGridSdf",
      "qualname": "src/narrowphase.hpp::peclet::dem::sampleGridSdf",
-     "line": 129,
-     "end_line": 131,
+     "line": 142,
+     "end_line": 144,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6049,8 +6049,8 @@
     {
      "name": "peclet::dem::sampleWallSdf",
      "qualname": "src/narrowphase.hpp::peclet::dem::sampleWallSdf",
-     "line": 143,
-     "end_line": 151,
+     "line": 156,
+     "end_line": 164,
      "nloc": 9,
      "ccn": 2,
      "nesting": 1,
@@ -6064,8 +6064,8 @@
     {
      "name": "peclet::dem::sdfEvalShape",
      "qualname": "src/narrowphase.hpp::peclet::dem::sdfEvalShape",
-     "line": 155,
-     "end_line": 165,
+     "line": 168,
+     "end_line": 178,
      "nloc": 11,
      "ccn": 3,
      "nesting": 1,
@@ -6079,8 +6079,8 @@
     {
      "name": "peclet::dem::sdfGradShape",
      "qualname": "src/narrowphase.hpp::peclet::dem::sdfGradShape",
-     "line": 175,
-     "end_line": 212,
+     "line": 188,
+     "end_line": 225,
      "nloc": 35,
      "ccn": 5,
      "nesting": 1,
@@ -6094,16 +6094,16 @@
     {
      "name": "peclet::dem::detectContacts",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectContacts",
-     "line": 235,
-     "end_line": 385,
-     "nloc": 14,
+     "line": 248,
+     "end_line": 401,
+     "nloc": 17,
      "ccn": 1,
      "nesting": 0,
-     "params": 17,
+     "params": 13,
      "captures": 0,
-     "debt": 6.75,
+     "debt": 5.75,
      "debt_parts": {
-      "params": 6.75
+      "params": 5.75
      },
      "brain": false,
      "zone": "host"
@@ -6111,8 +6111,8 @@
     {
      "name": "peclet::dem::detectContacts::peclet::dem::np::contacts",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectContacts::peclet::dem::np::contacts",
-     "line": 247,
-     "end_line": 383,
+     "line": 263,
+     "end_line": 399,
      "nloc": 108,
      "ccn": 25,
      "nesting": 2,
@@ -6131,16 +6131,16 @@
     {
      "name": "peclet::dem::detectWallSdf",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectWallSdf",
-     "line": 396,
-     "end_line": 500,
-     "nloc": 14,
+     "line": 412,
+     "end_line": 520,
+     "nloc": 18,
      "ccn": 1,
      "nesting": 0,
-     "params": 18,
+     "params": 14,
      "captures": 0,
-     "debt": 7.0,
+     "debt": 6.0,
      "debt_parts": {
-      "params": 7.0
+      "params": 6.0
      },
      "brain": false,
      "zone": "host"
@@ -6148,8 +6148,8 @@
     {
      "name": "peclet::dem::detectWallSdf::peclet::dem::np::wallsdf",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectWallSdf::peclet::dem::np::wallsdf",
-     "line": 408,
-     "end_line": 498,
+     "line": 428,
+     "end_line": 518,
      "nloc": 78,
      "ccn": 15,
      "nesting": 2,
@@ -6168,16 +6168,16 @@
     {
      "name": "peclet::dem::detectBoundary",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectBoundary",
-     "line": 505,
-     "end_line": 583,
-     "nloc": 13,
+     "line": 525,
+     "end_line": 606,
+     "nloc": 16,
      "ccn": 1,
      "nesting": 0,
-     "params": 14,
+     "params": 10,
      "captures": 0,
-     "debt": 6.0,
+     "debt": 5.0,
      "debt_parts": {
-      "params": 6.0
+      "params": 5.0
      },
      "brain": false,
      "zone": "host"
@@ -6185,8 +6185,8 @@
     {
      "name": "peclet::dem::detectBoundary::peclet::dem::np::boundary",
      "qualname": "src/narrowphase.hpp::peclet::dem::detectBoundary::peclet::dem::np::boundary",
-     "line": 516,
-     "end_line": 581,
+     "line": 539,
+     "end_line": 604,
      "nloc": 64,
      "ccn": 11,
      "nesting": 3,
@@ -6279,7 +6279,7 @@
   },
   "src/particles.hpp": {
    "path": "src/particles.hpp",
-   "nloc": 437,
+   "nloc": 438,
    "error": null,
    "debt": 7.6,
    "file_smells": [],
@@ -6318,10 +6318,25 @@
      "zone": "host"
     },
     {
+     "name": "peclet::dem::Particles::contactShapes",
+     "qualname": "src/particles.hpp::peclet::dem::Particles::contactShapes",
+     "line": 112,
+     "end_line": 112,
+     "nloc": 1,
+     "ccn": 1,
+     "nesting": 0,
+     "params": 0,
+     "captures": 0,
+     "debt": 0,
+     "debt_parts": {},
+     "brain": false,
+     "zone": "host"
+    },
+    {
      "name": "peclet::dem::Particles::bodyDelta",
      "qualname": "src/particles.hpp::peclet::dem::Particles::bodyDelta",
-     "line": 112,
-     "end_line": 114,
+     "line": 113,
+     "end_line": 115,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6335,21 +6350,6 @@
     {
      "name": "peclet::dem::Particles::pairLedger",
      "qualname": "src/particles.hpp::peclet::dem::Particles::pairLedger",
-     "line": 115,
-     "end_line": 115,
-     "nloc": 1,
-     "ccn": 1,
-     "nesting": 0,
-     "params": 0,
-     "captures": 0,
-     "debt": 0,
-     "debt_parts": {},
-     "brain": false,
-     "zone": "host"
-    },
-    {
-     "name": "peclet::dem::Particles::colorScratch",
-     "qualname": "src/particles.hpp::peclet::dem::Particles::colorScratch",
      "line": 116,
      "end_line": 116,
      "nloc": 1,
@@ -6363,10 +6363,25 @@
      "zone": "host"
     },
     {
+     "name": "peclet::dem::Particles::colorScratch",
+     "qualname": "src/particles.hpp::peclet::dem::Particles::colorScratch",
+     "line": 117,
+     "end_line": 117,
+     "nloc": 1,
+     "ccn": 1,
+     "nesting": 0,
+     "params": 0,
+     "captures": 0,
+     "debt": 0,
+     "debt_parts": {},
+     "brain": false,
+     "zone": "host"
+    },
+    {
      "name": "peclet::dem::Particles::sleepState",
      "qualname": "src/particles.hpp::peclet::dem::Particles::sleepState",
-     "line": 117,
-     "end_line": 119,
+     "line": 118,
+     "end_line": 120,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6380,8 +6395,8 @@
     {
      "name": "peclet::dem::Particles::prevContactColors",
      "qualname": "src/particles.hpp::peclet::dem::Particles::prevContactColors",
-     "line": 120,
-     "end_line": 122,
+     "line": 121,
+     "end_line": 123,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6395,8 +6410,8 @@
     {
      "name": "peclet::dem::Particles::prevManifoldColors",
      "qualname": "src/particles.hpp::peclet::dem::Particles::prevManifoldColors",
-     "line": 123,
-     "end_line": 125,
+     "line": 124,
+     "end_line": 126,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6410,8 +6425,8 @@
     {
      "name": "peclet::dem::Particles::prevPairLedger",
      "qualname": "src/particles.hpp::peclet::dem::Particles::prevPairLedger",
-     "line": 126,
-     "end_line": 128,
+     "line": 127,
+     "end_line": 129,
      "nloc": 3,
      "ccn": 1,
      "nesting": 0,
@@ -6425,8 +6440,8 @@
     {
      "name": "peclet::dem::Particles::allocate",
      "qualname": "src/particles.hpp::peclet::dem::Particles::allocate",
-     "line": 501,
-     "end_line": 636,
+     "line": 502,
+     "end_line": 637,
      "nloc": 136,
      "ccn": 5,
      "nesting": 1,
@@ -6443,8 +6458,8 @@
     {
      "name": "peclet::dem::Particles::ensureCapacity",
      "qualname": "src/particles.hpp::peclet::dem::Particles::ensureCapacity",
-     "line": 645,
-     "end_line": 708,
+     "line": 646,
+     "end_line": 709,
      "nloc": 49,
      "ccn": 2,
      "nesting": 1,
@@ -6458,8 +6473,8 @@
     {
      "name": "peclet::dem::Particles::cpos",
      "qualname": "src/particles.hpp::peclet::dem::Particles::cpos",
-     "line": 711,
-     "end_line": 711,
+     "line": 712,
+     "end_line": 712,
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
@@ -6473,8 +6488,8 @@
     {
      "name": "peclet::dem::Particles::crad",
      "qualname": "src/particles.hpp::peclet::dem::Particles::crad",
-     "line": 712,
-     "end_line": 712,
+     "line": 713,
+     "end_line": 713,
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
@@ -14489,13 +14504,13 @@
   },
   "src/step_solve.hpp": {
    "path": "src/step_solve.hpp",
-   "nloc": 194,
+   "nloc": 192,
    "error": null,
    "debt": 11.3,
    "file_smells": [
     "duplication"
    ],
-   "dup_fraction": 0.103,
+   "dup_fraction": 0.104,
    "dup_lines": 20,
    "health": 8.2,
    "functions": [
@@ -14518,8 +14533,8 @@
      "name": "peclet::dem::narrowPhaseGrow",
      "qualname": "src/step_solve.hpp::peclet::dem::narrowPhaseGrow",
      "line": 118,
-     "end_line": 141,
-     "nloc": 24,
+     "end_line": 139,
+     "nloc": 22,
      "ccn": 3,
      "nesting": 1,
      "params": 3,
@@ -14532,8 +14547,8 @@
     {
      "name": "peclet::dem::demStep",
      "qualname": "src/step_solve.hpp::peclet::dem::demStep",
-     "line": 144,
-     "end_line": 278,
+     "line": 142,
+     "end_line": 276,
      "nloc": 73,
      "ccn": 21,
      "nesting": 2,
@@ -14550,8 +14565,8 @@
     {
      "name": "peclet::dem::demStep::self",
      "qualname": "src/step_solve.hpp::peclet::dem::demStep::self",
-     "line": 182,
-     "end_line": 182,
+     "line": 180,
+     "end_line": 180,
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
@@ -14566,8 +14581,8 @@
     {
      "name": "peclet::dem::demStep::peclet::dem::image_shift",
      "qualname": "src/step_solve.hpp::peclet::dem::demStep::peclet::dem::image_shift",
-     "line": 210,
-     "end_line": 214,
+     "line": 208,
+     "end_line": 212,
      "nloc": 5,
      "ccn": 2,
      "nesting": 1,
@@ -14582,8 +14597,8 @@
     {
      "name": "peclet::dem::computeOverlaps",
      "qualname": "src/step_solve.hpp::peclet::dem::computeOverlaps",
-     "line": 284,
-     "end_line": 314,
+     "line": 282,
+     "end_line": 312,
      "nloc": 28,
      "ccn": 1,
      "nesting": 0,
@@ -14597,8 +14612,8 @@
     {
      "name": "peclet::dem::computeOverlaps::self",
      "qualname": "src/step_solve.hpp::peclet::dem::computeOverlaps::self",
-     "line": 295,
-     "end_line": 295,
+     "line": 293,
+     "end_line": 293,
      "nloc": 1,
      "ccn": 1,
      "nesting": 0,
@@ -15086,18 +15101,18 @@
    "score": 7.3
   },
   "host": {
-   "functions": 478,
-   "fn_nloc": 7137,
-   "debt": 516.9,
-   "debt_per_kloc": 72.43,
+   "functions": 479,
+   "fn_nloc": 7146,
+   "debt": 513.9,
+   "debt_per_kloc": 71.91,
    "functions_with_debt": 122,
    "brain_functions": 0,
    "files": 25,
-   "nloc": 13004,
+   "nloc": 13020,
    "health": 5.73,
    "file_smells": 8,
    "errors": 0,
-   "score": 7.57
+   "score": 7.58
   }
  }
 }
