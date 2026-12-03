@@ -132,8 +132,8 @@ int main(int argc, char** argv) {
       // 4. narrow-phase: pair contacts + boundary plane contacts.
       Kokkos::deep_copy(space, P.contactCount, 0);
       Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
-      detectContacts(P.pairs, np, P.pos, P.quat, P.scale, P.shapeId, P.shapes, P.shell,
-                     P.globalScale, margin, P.contacts, P.contactCount, P.maxOverlap);
+      detectContacts(P.pairs, np, P.pos, P.quat, P.contactShapes(), margin, P.contacts,
+                     P.contactCount, P.maxOverlap);
       detectBoundary(P.numReal, P.numPlanes, P.pos, P.quat, P.scale, P.shapeId, P.shapes, P.shell,
                      P.planes, P.globalScale, margin, P.contacts, P.contactCount, P.maxOverlap);
       const int nc = readi(P.contactCount);
