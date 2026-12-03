@@ -119,9 +119,9 @@ inline int narrowPhaseGrow(Particles& P, int np, float margin) {
   CpExec space;
   auto detect = [&]() {
     Kokkos::deep_copy(space, P.contactCount, 0);
-    detectContacts(P.pairs, np, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes, P.shell,
-                   P.globalScale, margin, P.contacts, P.contactCount, P.maxOverlap, P.sdfGrid,
-                   P.materialId, P.pairMaterials, /*twoWay=*/P.shellDetection == 1);
+    detectContacts(P.pairs, np, P.posPred, P.quatPred, P.contactShapes(), margin, P.contacts,
+                   P.contactCount, P.maxOverlap, P.sdfGrid, P.materialId, P.pairMaterials,
+                   /*twoWay=*/P.shellDetection == 1);
     detectBoundary(P.numReal, P.numPlanes, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes,
                    P.shell, P.planes, P.globalScale, margin, P.contacts, P.contactCount,
                    P.maxOverlap);

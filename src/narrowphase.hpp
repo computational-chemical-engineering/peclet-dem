@@ -246,13 +246,16 @@ KOKKOS_INLINE_FUNCTION F3 sdfGradShape(F3 p, const ShapeDesc& d, GridView grid) 
 /// point of the same pair. The two directions are not merged: each is a separate constraint row of
 /// the pair (docs/solver_details.md, "Two-way shell detection", for the measurement).
 inline void detectContacts(Kokkos::View<const int* [2], CpMem> pairs, int numPairs, PosView pos,
-                           QuatView quat, ScalarF scale, ScalarI shapeId,
-                           Kokkos::View<const ShapeDesc*, CpMem> shapes, ShellView shell,
-                           float globalScale, float margin,
+                           QuatView quat, const ContactShapes& shp, float margin,
                            Kokkos::View<ContactC*, CpMem> outContacts,
                            Kokkos::View<int, CpMem> outCount, Kokkos::View<float, CpMem> maxOverlap,
                            GridView sdfGrid = GridView{}, MatIdView matId = MatIdView{},
                            PairTableView pairTable = PairTableView{}, bool twoWay = false) {
+  const ScalarF scale = shp.scale;
+  const ScalarI shapeId = shp.shapeId;
+  const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
+  const ShellView shell = shp.shell;
+  const float globalScale = shp.globalScale;
   CpExec space;
   const int maxContacts = static_cast<int>(outContacts.extent(0));
   Kokkos::parallel_for(
