@@ -58,14 +58,22 @@ Evidence from `codehealth stats` over dem-s1..s8 (38 records, 2026-11-15):
   budget 9/9 and br-fma 17/17; default-budget G-fma 9/9 on all seven. state_hash does not reach generateSdf:
   a get_sdf_grid sha256 on a periodic sphere bed was compared base vs head on both host builds (identical).
   Under cpp@2: params debt over the WO-42 targets 352 -> 337, debt 1047.6 -> 1022.8, brains 3 -> 3.
+  dem-s11 (WO-48, 2026-12-03, branch view-structs-3 off 883528f, `runs/dem-s11.jsonl`): one new struct
+  `ContactShapes` {scale, shapeId, shapes, shell, globalScale} (narrowphase.hpp, `Particles::contactShapes()`)
+  for detectWallSdf 18 -> 14, detectContacts 17 -> 13, detectBoundary 14 -> 10 params (test call sites one
+  commit ahead). `HertzShapes` was not reused: it also holds quat (the detectors take the predicted pose
+  separately) and the Hertz-only contactRadiusFrac/hasShapes, which no detector reads. 4 tries, 3 accepted,
+  1 gate-fail (mpirun start: PRRTE session-dir collision, re-run passed). Every step: gate 13/13 bitwise,
+  SASS 626 common / S0 627 / unmatched 0, G-fma at the raised budget 9/9 and br-fma 17/17, default-budget
+  G-fma 9/9, K debt 32.1 -> 32.1. Debt 1022.75 -> 1019.75, brains 3 -> 3. generateSdf left alone: its
+  scale/shapeId already come in `BodyState`, so only shapes + globalScale remain (no params gain).
   **When not (cpp@1 only, tool 0.4.0; fixed in cpp@2):** cpp@1 counted a `Kokkos::View` parameter 0 times as a
   capture and the same View unpacked to a local once, so unpacking a kernel with more than 12 true captures
   raised zone-K debt. cpp@2 counts the parameter; unpacking leaves K unchanged or lower (solveVelocity
   K 152.2 -> 151.7). Run the ratchet (it reads the working tree) before building a step. Still left, because
   the remaining parameters form no group of the vocabulary (a one-function bundle is the recipe's "when not"):
-  solveVelocityColoredGS, hertzPairForces/hertzWallForces (force/torque), detectContacts/WallSdf/Boundary (the
-  pose is posPred/quatPred or pos/quat next to the shape registry: no struct holds that set),
-  markCopySeeds/foldCopies (x/w are the position or the velocity iterate), haloPack/UnpackGather,
+  solveVelocityColoredGS, hertzPairForces/hertzWallForces (force/torque), the detectors' pose
+  (posPred/quatPred or pos/quat), markCopySeeds/foldCopies (x/w are the position or the velocity iterate), haloPack/UnpackGather,
   haloVelocityM* and haloPackOpeningIncrement (rows/nRows; owner seeds have no peak); also
   `__global__`/`__device__` kernel signatures and anything reachable from dem_bindings.cpp.
 - host-state-owner: 6/6 accepted (S7 B1–B6), mean drop 10.5, 0 % relocated; demSolveContacts 87.7 -> 21.2, out of brain.
