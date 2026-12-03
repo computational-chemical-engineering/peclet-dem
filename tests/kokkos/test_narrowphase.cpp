@@ -152,10 +152,10 @@ int main(int argc, char** argv) {
     Kokkos::View<int, CpMem> dCount("count");
     Kokkos::View<float, CpMem> dMaxOv("maxov");
 
-    detectContacts(pairs, numPairs, pos, quat, scale, shapeId, dShapes, shell, globalScale, margin,
-                   dContacts, dCount, dMaxOv);
-    detectBoundary(N, static_cast<int>(planes.size()), pos, quat, scale, shapeId, dShapes, shell,
-                   dPlanes, globalScale, margin, dContacts, dCount, dMaxOv);
+    const ContactShapes shp{scale, shapeId, dShapes, shell, globalScale};
+    detectContacts(pairs, numPairs, pos, quat, shp, margin, dContacts, dCount, dMaxOv);
+    detectBoundary(N, static_cast<int>(planes.size()), pos, quat, shp, dPlanes, margin, dContacts,
+                   dCount, dMaxOv);
 
     int nc = 0;
     Kokkos::deep_copy(nc, dCount);

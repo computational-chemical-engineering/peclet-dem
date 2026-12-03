@@ -119,17 +119,15 @@ inline int narrowPhaseGrow(Particles& P, int np, float margin) {
   CpExec space;
   auto detect = [&]() {
     Kokkos::deep_copy(space, P.contactCount, 0);
-    detectContacts(P.pairs, np, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes, P.shell,
-                   P.globalScale, margin, P.contacts, P.contactCount, P.maxOverlap, P.sdfGrid,
-                   P.materialId, P.pairMaterials, /*twoWay=*/P.shellDetection == 1);
-    detectBoundary(P.numReal, P.numPlanes, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes,
-                   P.shell, P.planes, P.globalScale, margin, P.contacts, P.contactCount,
-                   P.maxOverlap);
+    detectContacts(P.pairs, np, P.posPred, P.quatPred, P.contactShapes(), margin, P.contacts,
+                   P.contactCount, P.maxOverlap, P.sdfGrid, P.materialId, P.pairMaterials,
+                   /*twoWay=*/P.shellDetection == 1);
+    detectBoundary(P.numReal, P.numPlanes, P.posPred, P.quatPred, P.contactShapes(), P.planes,
+                   margin, P.contacts, P.contactCount, P.maxOverlap);
     if (P.numWalls > 0)
-      detectWallSdf(P.numReal, P.numWalls, P.posPred, P.quatPred, P.scale, P.shapeId, P.shapes,
-                    P.shell, P.walls, P.wallGrid, P.globalScale, margin, P.contacts, P.contactCount,
-                    P.maxOverlap, P.materialId, P.pairMaterials,
-                    /*wallIdBase=*/P.numPlanes);
+      detectWallSdf(P.numReal, P.numWalls, P.posPred, P.quatPred, P.contactShapes(), P.walls,
+                    P.wallGrid, margin, P.contacts, P.contactCount, P.maxOverlap, P.materialId,
+                    P.pairMaterials, /*wallIdBase=*/P.numPlanes);
     return readInt(P.contactCount);
   };
   int nc = detect();
