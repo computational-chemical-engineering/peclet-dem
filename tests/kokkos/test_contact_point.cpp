@@ -247,7 +247,9 @@ int main(int argc, char** argv) {
                                   .numPlanes = 1,
                                   .walls = wallsV,
                                   .wallGrid = grid};
-    refineManifoldContactPoints(ContactSlots{contacts, slot, 2}, manifolds, nm, scene, counts);
+    Kokkos::View<ManifoldSeed*, CpMem> seeds("seeds", 2);
+    refineManifoldContactPoints(ContactSlots{contacts, slot, 2}, manifolds, nm, scene,
+                                ContactPointScratch{seeds, counts});
     auto mh = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), manifolds);
     auto cnt = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), counts);
     const ManifoldC m = mh(0);

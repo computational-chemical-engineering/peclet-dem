@@ -766,7 +766,12 @@ struct VelocitySolveContext {
 inline void refineOneShotContactPoints(Particles& P, int nc, int nm) {
   if (P.contactPointCounts.data() == nullptr)
     P.contactPointCounts = Kokkos::View<int[2], CpMem>("peclet::dem::contactPointCounts");
-  Kokkos::deep_copy(P.contactPointCounts, 0);
+  if (static_cast<int>(P.manifoldSeeds.extent(0)) < nm)  // grow-only, 1.5x slack
+    P.manifoldSeeds = Kokkos::View<ManifoldSeed*, CpMem>(
+        Kokkos::view_alloc("peclet::dem::manifoldSeeds", Kokkos::WithoutInitializing),
+        static_cast<std::size_t>(nm) + nm / 2 + 64);
+  CpExec space;
+  Kokkos::deep_copy(space, P.contactPointCounts, 0);  // async: no host fence in the step
   refineManifoldContactPoints(ContactSlots{P.contacts, P.contactSlot, nc}, P.manifolds, nm,
                               ContactPointScene{.pos = P.posPred,
                                                 .quat = P.quatPred,
@@ -776,7 +781,7 @@ inline void refineOneShotContactPoints(Particles& P, int nc, int nm) {
                                                 .numPlanes = P.numPlanes,
                                                 .walls = P.walls,
                                                 .wallGrid = P.wallGrid},
-                              P.contactPointCounts);
+                              ContactPointScratch{P.manifoldSeeds, P.contactPointCounts});
 }
 
 /// The velocity-phase copies' fold, run in every iteration after the sweep (none without copies).

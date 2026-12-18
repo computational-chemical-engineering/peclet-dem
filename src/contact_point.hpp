@@ -355,6 +355,13 @@ struct ContactPointScene {
   GridView wallGrid;
 };
 
+/// The per-manifold scratch and the device counters of a refinement: `seed` holds at least nm
+/// entries (grow-only, owned by the caller so no step allocates), `counts(0/1)` += refined / kept.
+struct ContactPointScratch {
+  Kokkos::View<ManifoldSeed*, CpMem> seed;
+  Kokkos::View<int[2], CpMem> counts;
+};
+
 /// The contacts a refinement reads: [0, num) with their manifold slots (contactSlot of
 /// reduceContactsToManifolds).
 struct ContactSlots {
@@ -368,14 +375,18 @@ struct ContactSlots {
 /// refined point (onePointManifold) -- so solveVelocityColoredGS sees exactly a one-point manifold.
 /// A manifold that is not eligible or whose point fails a validity test is left bit for bit
 /// unchanged. `counts(0)` += refined manifolds, `counts(1)` += eligible manifolds kept at the
-/// centroid. Four launches: seed init, seed (per contact), refine and count (per manifold).
+/// centroid. Four launches on the default instance (seed init, seed per contact, refine and count
+/// per manifold), no fence and no allocation: the solve's kernels follow in stream order.
 inline void refineManifoldContactPoints(const ContactSlots& cs,
                                         Kokkos::View<ManifoldC*, CpMem> manifolds, int nm,
                                         const ContactPointScene& scene,
-                                        Kokkos::View<int[2], CpMem> counts) {
+                                        const ContactPointScratch& scratch) {
   const int nc = cs.num;
-  if (nm <= 0 || nc <= 0 || static_cast<int>(cs.slot.extent(0)) < nc)
+  if (nm <= 0 || nc <= 0 || static_cast<int>(cs.slot.extent(0)) < nc ||
+      static_cast<int>(scratch.seed.extent(0)) < nm)
     return;
+  const Kokkos::View<ManifoldSeed*, CpMem> seed = scratch.seed;
+  const Kokkos::View<int[2], CpMem> counts = scratch.counts;
   const Kokkos::View<const ContactC*, CpMem> contacts = cs.contacts;
   const Kokkos::View<const int*, CpMem> contactSlot = cs.slot;
   const PosView pos = scene.pos;
@@ -389,8 +400,6 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
   const int numPlanes = scene.numPlanes;
   const Kokkos::View<const WallSdf*, CpMem> walls = scene.walls;
   CpExec space;
-  Kokkos::View<ManifoldSeed*, CpMem> seed(
-      Kokkos::view_alloc(space, "peclet::dem::cpt::seed", Kokkos::WithoutInitializing), nm);
   constexpr float kBig = 3.0e38f;
   constexpr int kIntMax = 0x7fffffff;
   Kokkos::parallel_for(
@@ -472,7 +481,6 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
         if (st >= 0)
           Kokkos::atomic_add(&counts(st == kContactPointRefined ? 0 : 1), 1);
       });
-  space.fence();
 }
 
 }  // namespace peclet::dem
