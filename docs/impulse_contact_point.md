@@ -125,7 +125,11 @@ evidence instead of choosing another design.
   reach the grid floor. Status: stationary start (|P_t n_B| < 1e-4) keeps the centroid; a secant
   curvature below 0.01 / (bounding radius) counts as "deepest point not unique" (flat) and keeps it.
 - **Validity bounds:** |phi_A(x_c)| <= h/4; phi_B(x_c) <= min active dist + h/4; |x_c - start| <=
-  2 (active-set bbox diagonal + shell spacing estimate R_b sqrt(4 pi / N)).
+  2 (active-set bbox diagonal + shell spacing estimate R_b sqrt(4 pi / N)). Before refining (review
+  F1, §7): the active set's tangential extent (largest distance of an active shell point from the
+  centroid, normal to the manifold normal) must not exceed 3 h_shell + 2 sqrt(2 R_b |minDist|),
+  else the manifold keeps its centroid (status `kContactPointSpread`). Each rejection carries its
+  branch (`Spread`, `OffSurface`, `Shallow`, `Far`, `Flat`, `Stationary`, `Invalid`).
 - **Manifold rewrite:** num_points copies of `transformContact` of one synthetic contact at x_c
   (normal = target's normal at x_c, mid-point shift as for a detected contact); num_points and the
   wall-velocity / restitution / friction averages are kept. Wall velocity is still the patch
@@ -133,7 +137,8 @@ evidence instead of choosing another design.
 - **Not refined:** a manifold with contacts on several walls, a two-way (reverse) contact, or
   contacts whose probe body differs (pairKey merges all walls of a body).
 - Diagnostics: `diagnostics.split_stats()` gains `contact_points_refined` / `contact_points_kept`
-  (last g = 0 one-shot substep; device counters, read on demand).
+  (last g = 0 one-shot substep; device counters, read on demand). Three launches per substep (seed
+  init with the counter reset, seed per contact, refine per manifold with one counter atomic).
 
 ## 5b. Open items
 
@@ -150,21 +155,26 @@ evidence instead of choosing another design.
 
 ## 6. Results (host-serial harness tree, host-openmp test tree, RTX 5080 CUDA tree)
 
+Updated in place after the review fixes (work order 2, heads 2592830 F1, 6473f28 F3, f43e791 F2).
+
 | gate | measured | verdict |
 |---|---|---|
-| G1 spheres / battery | state_hash 9/9 cases identical to bf8bdc4 (incl. sdf_shape, mpi np1/np2); ctest 304/304 at bf8bdc4, 305/305 after (+ contact_point); no reference moved | pass |
-| G2 T1, 2104 shell | max \|e_cn1 - 0.5\| = 5.2e-4 (10..80 deg, dt/8 and dt/32; was 2.7e-2); max \|e(dt/8) - e(dt/32)\| = 3.8e-4 | pass |
-| G2 568 / 7456 shell | 3.5e-4 / 3.5e-4 (were 8.9e-2 / 1.2e-2): no longer set by the shell | (report) |
+| G1 spheres / battery | state_hash 9/9 cases identical to bf8bdc4 (incl. sdf_shape, mpi np1/np2) at f43e791; ctest 308/308 (bf8bdc4: 304; + contact_point, + python_mpi_contact_point_mpi_np{1,2,4}; the ring pytest runs inside python_tests); no reference moved | pass |
+| G2 T1, 2104 shell | max \|e_cn1 - 0.5\| = 5.2e-4 (10..80 deg, dt/8 and dt/32; bf8bdc4 2.7e-2); max \|e(dt/8) - e(dt/32)\| = 3.8e-4; after F1 all 48 rows (3 shells x 8 angles x 2 dt) bitwise = before F1, every row still refined (counters: refined >= 1 in every row, the one kept substep of 2104/50 deg/dt8 is a second event, present before F1) | pass |
+| G2 568 / 7456 shell | 3.5e-4 / 3.5e-4 (bf8bdc4 8.9e-2 / 1.2e-2): no longer set by the shell | (report) |
 | G3 head-on ellipsoid | 400/1600/6400 shells, 0 and 90 deg: change 0 (bitwise e_cn1) | pass |
-| G3 SDF sphere | 8 orientations x 400/1600 x v 1, 3: change up to 3.2e-2 -- bf8bdc4 gives 0.468..0.4998 (centroid lever arm), now 0.500000 at every row | miss by the letter (premise "exact today" false) |
+| G3 SDF sphere (restated, §7) | grid-SDF spheres at non-aligned orientation: bf8bdc4 0.468..0.4998 (centroid lever arm), now 0.500000 in every row: an intended behaviour change, not a regression | pass (restated) |
 | G4 flat face | grid box face down and tilted 0.3 deg: trajectories bitwise = bf8bdc4; counted kept 1 / 2, refined 0 | pass |
-| G5 MPI | MPI ctests np 1, 2, 4 pass in the battery (tolerances unchanged); extra: oblique grid-SDF pair across the rank split, step_mpi np 1 and 2 bitwise = serial step, 1 refined manifold | pass |
-| G6 device | T1 30 deg, 2104: CUDA - host = 8.9e-7 (dt/8), 6.5e-7 (dt/32); bf8bdc4 CUDA = host bitwise on this row | pass (margin 1.1e-7) |
-| G7 cost GPU | 12000 grid-SDF ellipsoids, 2.07 M contacts/step, identical start state: +1.7 % (4+4 reps, order balanced: 42.61 vs 41.91 ms); an earlier ref-first set gave +2.9 %; nsys: refinement kernels 0.14 ms/step (0.33 %) | pass on the balanced set; borderline |
-| G7 cost host | same case, OpenMP 8 threads, 3+3 reps balanced: 2194.8 vs 2201.8 ms/step (-0.3 %) | pass |
-| G8 unit test | `test_contact_point`: 64^3 ellipsoid, 0..80 deg, starts 0-30 mm off: max error 0.79 mm (spacing 16-37 mm); flat box not refined; launcher counters (1, 0) | pass |
+| F1 ring | grid-SDF torus (R 0.5, r 0.15), 17 deg about z, tilted 0.01 deg, landing on a plane and on a wall SDF: before F1 refined 2 (vz 0.408, \|w\| 1.58, a rim point); now kept 2, bitwise = bf8bdc4 (vz 0.705435, \|w\| 1.02357) in serial, at OMP 1 and at OMP 8 (3 runs). Exactly flat ring: kept 1 before and after (the hole-centre start already failed), spin at round-off; bf8bdc4 itself varies run to run at 8 threads there (\|w\| 0 / 6e-8 / 1.2e-7) | pass |
+| F1 B_irregular (newton_gs, 56 rows) | rock / bean, 0 / 30 deg, free / locked, e 0..1: e_E and E_target bitwise unchanged by F1 (rock refined 279 / kept 0, bean 171 / 0, same counters before); vs bf8bdc4 e_E moves by up to 0.20 (rock) / 0.21 (bean), e.g. bean 30 deg free e = 0.5: e_E 0.8117 -> 0.7233, E_target 0.455 -> 0.636 (the refinement of the previous package; e_cn not used, harness point cloud) | (report) |
+| F2 unit test | `test_contact_point`, tolerance hMin/16 = 1.03 mm: plane 0.79 mm (45 cases); analytic sphere target 0.044 mm, both pair orders; GS sweep \|dP\| 6.1e-8, \|dL\| 4.2e-8 at impulse 1.64, e = 0.500000 at the refined point; wall-SDF target 0.31 mm, \|n + n_wall\| 1.4e-7; rejection branches extent / depth / shift / flat with counters (0, 1) and the manifold untouched, surface on `contactPointStatus` | pass |
+| G5 MPI | MPI ctests np 1, 2, 4 pass in the battery (tolerances unchanged); new committed `python_mpi_contact_point_mpi_np{1,2,4}`: oblique grid-SDF pair across the rank split, step_mpi bitwise = serial (max diff 0, also at OMP 2, np 2), 1 refined manifold | pass |
+| G6 device | T1 30 deg, 2104: CUDA - host = 8.9e-7 (dt/8), 6.5e-7 (dt/32) at f43e791 | pass (margin 1.1e-7) |
+| G7 cost GPU (after F3) | 12000 grid-SDF ellipsoids, 2.07 M contacts/step, 175 refined manifolds/step, same start state, uptime load 14-16 (another 12-core job): ref-first pairs 49.72 vs 51.05 ms/step (**+2.7 %**), new-first pairs 46.50 vs 46.88 (+0.8 %), all 8+8 +1.8 %. nsys (62 steps): refinement kernels 0.141 ms/step = 0.33 % (refine 90.6 us, seed 43.1 us, init 6.9 us); all GPU kernels +0.126 ms/step (+0.29 %); launches 3 per substep (was 5, ~4 us each host-side). The machine's run-to-run spread (ref 42.4..50.9 ms) exceeds the effect | **miss** in the ref-first ordering (kernel cost 0.3 %) |
+| G7 cost host | same case, OpenMP 8 threads, 3+3 reps balanced (before F3): 2194.8 vs 2201.8 ms/step (-0.3 %) | pass |
+| G8 unit test | see F2 unit test | pass |
 
-Code health: `.codehealth/ratchet.sh origin/main` PASS (K debt 0.0 -> 0.0).
+Code health: `.codehealth/ratchet.sh origin/main` PASS (K debt 0.0 -> 0.0) at f43e791.
 
 ## 7. Review fixes (work order 2, 2026-12-18; decisions by the orchestrator, not open)
 
