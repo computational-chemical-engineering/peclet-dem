@@ -165,3 +165,33 @@ evidence instead of choosing another design.
 | G8 unit test | `test_contact_point`: 64^3 ellipsoid, 0..80 deg, starts 0-30 mm off: max error 0.79 mm (spacing 16-37 mm); flat box not refined; launcher counters (1, 0) | pass |
 
 Code health: `.codehealth/ratchet.sh origin/main` PASS (K debt 0.0 -> 0.0).
+
+## 7. Review fixes (work order 2, 2026-12-18; decisions by the orchestrator, not open)
+
+Reviewer verdict on bf8bdc4..acc899c: land after fixes. Mechanism, conservation, MPI and the
+CUDA/host difference were found sound. Three fixes before landing:
+
+- **F1 multi-patch guard (D3 hole).** The validity test accepts a point on ONE patch of a
+  multi-patch manifold (grid-SDF ring landing flat at g = 0: centroid in the hole, refinement ends
+  on one rim point at a roundoff-chosen azimuth, full impulse there, spurious tilt spin; the old
+  centroid was exact by symmetry). Add a rejection (counted as kept at the centroid): reject when
+  the tangential extent of the active set (largest distance of an active shell point from the
+  centroid, in the plane normal to n) exceeds `3 h_shell + 2 sqrt(2 R_b |minDist|)`. Gates: a new
+  test with a grid-SDF ring flat on a wall at g = 0 is bitwise equal to bf8bdc4 and thread-count
+  independent (1 vs 8 threads) with the refinement counted as rejected; all T1 rows (three shells,
+  10..80 deg, dt/8 and dt/32) are still refined and G2 numbers unchanged to 1e-6; the B_irregular
+  harness rows (rock, bean) reported before and after. If T1 active sets exceed the bound, STOP and
+  report their measured extent in units of h_shell instead of changing the constant.
+- **F2 tests that see the new code.** (a) Unit test: grid-SDF ellipsoid against an ANALYTIC sphere
+  target, oracle = exact closest point of the ellipsoid surface to the sphere centre; refined point
+  within 1 mm-equivalent (state the tolerance relative to grid spacing, tighter than `hMin`; tighten
+  the existing plane tolerance likewise), then one `solveVelocityColoredGS` and check pair ΔP and ΔL
+  at round-off and e at the refined point. (b) The wall-SDF target once. (c) One case per rejection
+  branch (shift, depth, surface, flat, the new extent test) asserting the counter. (d) The oblique
+  SDF-ellipsoid pair across the rank split as a committed MPI ctest (np 1, 2 bitwise to serial).
+- **F3 cost.** Fold the count kernel into the refine kernel (one atomic), remove avoidable
+  launches/deep_copy per substep, re-measure G7 on GPU with alternating order, >= 4+4 runs, same
+  start state. Gate: <= 2 % in BOTH orderings; otherwise report the split (kernel vs launch) and stop.
+- G3 (SDF sphere) is restated: grid-SDF spheres at non-aligned orientation were not exact before
+  (0.468-0.4998, centroid lever arm) and are 0.5 now: an intended behaviour change. Update §6.
+- Re-run G1 (state_hash 9/9, full host ctest count), G5 and G6 after the fixes; update §6 in place.
