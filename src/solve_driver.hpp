@@ -767,7 +767,7 @@ inline void refineOneShotContactPoints(Particles& P, int nc, int nm) {
   if (P.contactPointCounts.data() == nullptr)
     P.contactPointCounts = Kokkos::View<int[2], CpMem>("peclet::dem::contactPointCounts");
   Kokkos::deep_copy(P.contactPointCounts, 0);
-  refineManifoldContactPoints(P.contacts, nc, P.contactSlot, P.manifolds, nm,
+  refineManifoldContactPoints(ContactSlots{P.contacts, P.contactSlot, nc}, P.manifolds, nm,
                               ContactPointScene{.pos = P.posPred,
                                                 .quat = P.quatPred,
                                                 .shapes = P.contactShapes(),

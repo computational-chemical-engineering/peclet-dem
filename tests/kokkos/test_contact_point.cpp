@@ -143,7 +143,8 @@ int main(int argc, char** argv) {
           ContactTarget b;
           b.kind = ContactTarget::kPlane;
           b.plane = plane;
-          const ContactPoint r = refineContactPoint(a, b, startsDev(c), hMin, 0.01f, g, g);
+          const ContactPoint r = refineContactPoint(
+              a, b, startsDev(c), ContactPointScales{hMin, 0.01f}, SdfPools{g, g});
           out(c, 0) = r.x.x;
           out(c, 1) = r.x.y;
           out(c, 2) = r.x.z;
@@ -180,7 +181,9 @@ int main(int argc, char** argv) {
           b.kind = ContactTarget::kPlane;
           b.plane = plane;
           const F3 x0{0.1f, 0.05f, 1.0f - kBox[2] + 1e-3f};  // on the bottom face, off centre
-          boxStatus(c) = refineContactPoint(a, b, x0, hMin, 0.01f / 0.71f, g, g).status;
+          boxStatus(c) =
+              refineContactPoint(a, b, x0, ContactPointScales{hMin, 0.01f / 0.71f}, SdfPools{g, g})
+                  .status;
         });
     auto bs = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), boxStatus);
     for (int c = 0; c < 2; ++c) {
@@ -244,7 +247,7 @@ int main(int argc, char** argv) {
                                   .numPlanes = 1,
                                   .walls = wallsV,
                                   .wallGrid = grid};
-    refineManifoldContactPoints(contacts, 2, slot, manifolds, nm, scene, counts);
+    refineManifoldContactPoints(ContactSlots{contacts, slot, 2}, manifolds, nm, scene, counts);
     auto mh = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), manifolds);
     auto cnt = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), counts);
     const ManifoldC m = mh(0);

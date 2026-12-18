@@ -97,25 +97,24 @@ struct ContactTarget {
   SdfBody body{};
 };
 
+/// The two sample pools a refinement reads: the bodies' grid SDFs and the wall SDFs.
+struct SdfPools {
+  GridView body;
+  GridView wall;
+};
+
 /// Signed distance of `x` to the target (positive outside it, in the void).
-KOKKOS_INLINE_FUNCTION float targetSdf(const ContactTarget& b, F3 x, GridView sdfGrid,
-                                       GridView wallGrid) {
+KOKKOS_INLINE_FUNCTION float targetSdf(const ContactTarget& b, F3 x, const SdfPools& pools) {
   if (b.kind == ContactTarget::kPlane)
     return dot3(sub3(x, b.plane.point), b.plane.normal);
   if (b.kind == ContactTarget::kWall)
-    return sampleWallSdf(x, b.wall, wallGrid);
-  return bodySdf(b.body, x, sdfGrid);
+    return sampleWallSdf(x, b.wall, pools.wall);
+  return bodySdf(b.body, x, pools.body);
 }
 
-/// Gradient of the target's SDF at `x` (not normalized): exact for a plane and a tree wall, the
-/// spacing stencil for a grid wall, bodySdfGrad for a body.
-KOKKOS_INLINE_FUNCTION F3 targetSdfGrad(const ContactTarget& b, F3 x, GridView sdfGrid,
-                                        GridView wallGrid) {
-  if (b.kind == ContactTarget::kPlane)
-    return b.plane.normal;
-  if (b.kind == ContactTarget::kBody)
-    return bodySdfGrad(b.body, x, sdfGrid);
-  const WallSdf& w = b.wall;
+/// Gradient of a wall SDF at `x` (not normalized): exact for a tree wall, the spacing stencil for
+/// a grid wall.
+KOKKOS_INLINE_FUNCTION F3 wallSdfGrad(const WallSdf& w, F3 x, GridView wallGrid) {
   if (w.shapeRoot >= 0) {
     peclet::core::Vec3<float> gt;
     (void)peclet::core::geom::evalTreeGrad<float>(
@@ -138,6 +137,16 @@ KOKKOS_INLINE_FUNCTION F3 targetSdfGrad(const ContactTarget& b, F3 x, GridView s
                 (0.5f / hz)};
 }
 
+/// Gradient of the target's SDF at `x` (not normalized): exact for a plane, wallSdfGrad for a
+/// wall, bodySdfGrad for a body.
+KOKKOS_INLINE_FUNCTION F3 targetSdfGrad(const ContactTarget& b, F3 x, const SdfPools& pools) {
+  if (b.kind == ContactTarget::kPlane)
+    return b.plane.normal;
+  if (b.kind == ContactTarget::kBody)
+    return bodySdfGrad(b.body, x, pools.body);
+  return wallSdfGrad(b.wall, x, pools.wall);
+}
+
 /// Result of one refinement: the contact point x (on A's surface), the target's unit outward
 /// normal there, the target distance phi_B(x) (< 0: penetration) and the status.
 struct ContactPoint {
@@ -145,6 +154,13 @@ struct ContactPoint {
   F3 normal{0, 0, 0};
   float depth = 0.0f;
   int status = kContactPointInvalid;
+};
+
+/// The refinement's length scales: the first (probe) step's length and the smallest tangential
+/// curvature (1 / length) a secant step must measure for the deepest point to count as unique.
+struct ContactPointScales {
+  float probeLen;
+  float minCurvature;
 };
 
 /// One Newton projection of `x` onto phi_A = 0 along grad phi_A. False on a degenerate gradient.
@@ -157,70 +173,174 @@ KOKKOS_INLINE_FUNCTION bool projectOntoSurface(const SdfBody& a, F3& x, GridView
   return true;
 }
 
-/// The deepest point of A's surface in target B near `x0` (file comment): kContactPointSteps
-/// projected tangential steps, the first a probe of length `probeLen`, then secant steps. Returns
-/// kContactPointStationary when the start already satisfies the contact condition (|y| below
-/// 1e-4) and kContactPointFlat when a step measures no positive tangential curvature above
-/// `minCurvature`; the caller applies the remaining validity tests.
-KOKKOS_INLINE_FUNCTION ContactPoint refineContactPoint(const SdfBody& a, const ContactTarget& b,
-                                                       F3 x0, float probeLen, float minCurvature,
-                                                       GridView sdfGrid, GridView wallGrid) {
+/// The final contact point at `x`: projected onto A's surface, with the target's normal and
+/// distance there (status kContactPointInvalid on a degenerate gradient).
+KOKKOS_INLINE_FUNCTION ContactPoint finishContactPoint(const SdfBody& a, const ContactTarget& b,
+                                                       F3 x, const SdfPools& pools) {
   ContactPoint r;
-  F3 x = x0, xPrev{0, 0, 0}, yPrev{0, 0, 0};
-  for (int k = 0; k < kContactPointSteps; ++k) {
-    if (!projectOntoSurface(a, x, sdfGrid))
-      return r;
-    const F3 gA = bodySdfGrad(a, x, sdfGrid), gB = targetSdfGrad(b, x, sdfGrid, wallGrid);
-    const float lA = len3(gA), lB = len3(gB);
-    if (!(lA > 1e-6f) || !(lB > 1e-6f))
-      return r;
-    const F3 nA = scale3(gA, 1.0f / lA), nB = scale3(gB, 1.0f / lB);
-    const F3 y = sub3(nB, scale3(nA, dot3(nB, nA)));  // P_t grad phi_B; zero at the optimum
-    F3 step;
-    if (k == 0) {
-      const float ly = len3(y);
-      if (ly < 1e-4f) {
-        r.status = kContactPointStationary;
-        return r;
-      }
-      step = scale3(y, probeLen / ly);
-    } else {
-      const F3 s = sub3(x, xPrev), dy = sub3(y, yPrev);
-      const float ss = dot3(s, s), sy = dot3(s, dy);
-      if (!(sy > minCurvature * ss)) {
-        r.status = kContactPointFlat;
-        return r;
-      }
-      step = scale3(y, ss / sy);
-    }
-    xPrev = x;
-    yPrev = y;
-    x = sub3(x, step);
-  }
-  if (!projectOntoSurface(a, x, sdfGrid))
+  if (!projectOntoSurface(a, x, pools.body))
     return r;
-  const F3 gB = targetSdfGrad(b, x, sdfGrid, wallGrid);
+  const F3 gB = targetSdfGrad(b, x, pools);
   const float lB = len3(gB);
   if (!(lB > 1e-6f))
     return r;
   r.x = x;
   r.normal = scale3(gB, 1.0f / lB);
-  r.depth = targetSdf(b, x, sdfGrid, wallGrid);
+  r.depth = targetSdf(b, x, pools);
   r.status = kContactPointRefined;
   return r;
 }
 
+/// The deepest point of A's surface in target B near `x0` (file comment): kContactPointSteps
+/// projected tangential steps, the first a probe of length `sc.probeLen`, then secant steps.
+/// Returns kContactPointStationary when the start already satisfies the contact condition (|y|
+/// below 1e-4) and kContactPointFlat when a step measures no tangential curvature above
+/// `sc.minCurvature`; the caller applies the remaining validity tests (contactPointValid).
+KOKKOS_INLINE_FUNCTION ContactPoint refineContactPoint(const SdfBody& a, const ContactTarget& b,
+                                                       F3 x0, const ContactPointScales& sc,
+                                                       const SdfPools& pools) {
+  ContactPoint r;
+  F3 x = x0, xPrev{0, 0, 0}, yPrev{0, 0, 0};
+  for (int k = 0; k < kContactPointSteps; ++k) {
+    if (!projectOntoSurface(a, x, pools.body))
+      return r;
+    const F3 gA = bodySdfGrad(a, x, pools.body), gB = targetSdfGrad(b, x, pools);
+    const float lA = len3(gA), lB = len3(gB);
+    if (!(lA > 1e-6f) || !(lB > 1e-6f))
+      return r;
+    const F3 nA = scale3(gA, 1.0f / lA), nB = scale3(gB, 1.0f / lB);
+    const F3 y = sub3(nB, scale3(nA, dot3(nB, nA)));  // P_t grad phi_B; zero at the optimum
+    float alpha;                                      // the step is -alpha * y
+    if (k == 0) {
+      const float ly = len3(y);
+      r.status = kContactPointStationary;
+      if (ly < 1e-4f)
+        return r;
+      alpha = sc.probeLen / ly;
+    } else {
+      const F3 s = sub3(x, xPrev), dy = sub3(y, yPrev);
+      const float ss = dot3(s, s), sy = dot3(s, dy);
+      r.status = kContactPointFlat;
+      if (!(sy > sc.minCurvature * ss))
+        return r;
+      alpha = ss / sy;
+    }
+    xPrev = x;
+    yPrev = y;
+    x = sub3(x, scale3(y, alpha));
+  }
+  return finishContactPoint(a, b, x, pools);
+}
+
+/// What a refined point is checked against: the start, the largest admissible distance from it,
+/// the smallest target distance among the manifold's active shell points, and the tolerance of
+/// the surface and depth tests.
+struct ContactPointLimits {
+  F3 x0;
+  float maxShift;
+  float minDist;
+  float tol;
+};
+
+/// The validity test of a refined point (D2 fallback): finite, on A's surface, at least as deep as
+/// the deepest active shell point, and within the bounded distance of the start. Returns
+/// kContactPointRefined for a valid point, the refinement's own status when it stopped early,
+/// and kContactPointInvalid otherwise.
+KOKKOS_INLINE_FUNCTION int contactPointStatus(const ContactPoint& cp, const SdfBody& a,
+                                              const ContactPointLimits& lim, GridView sdfGrid) {
+  if (cp.status != kContactPointRefined)
+    return cp.status;
+  const bool finite = Kokkos::isfinite(cp.x.x) && Kokkos::isfinite(cp.x.y) &&
+                      Kokkos::isfinite(cp.x.z) && Kokkos::isfinite(cp.depth);
+  const bool valid = finite && Kokkos::fabs(bodySdf(a, cp.x, sdfGrid)) <= lim.tol &&
+                     cp.depth <= lim.minDist + lim.tol && len3(sub3(cp.x, lim.x0)) <= lim.maxShift;
+  return valid ? kContactPointRefined : kContactPointInvalid;
+}
+
+/// The manifold of `mf` rewritten as num_points copies of ONE contact at the refined point, in the
+/// narrow phase's form (normal = B's outward normal, rA / rB the surface points on A / B,
+/// pA = pB + normal * dist), transformed and aligned exactly like a detected one. `ids` are the
+/// contact's probe body and target (a body slot or wallContactId); `posA` is A's centre and
+/// `originB` B's centre for a body (a wall stores its world point: origin 0). num_points and the
+/// boundary averages are kept.
+struct ContactIds {
+  int probe;
+  int target;
+};
+KOKKOS_INLINE_FUNCTION ManifoldC onePointManifold(ManifoldC mf, const ContactPoint& cp,
+                                                  ContactIds ids, F3 posA, F3 originB) {
+  ContactC c{};
+  c.bodyA = ids.probe;
+  c.bodyB = ids.target;
+  c.normal = F4{cp.normal.x, cp.normal.y, cp.normal.z, 0.0f};
+  const F3 rA = sub3(cp.x, posA);
+  const F3 rB = sub3(sub3(cp.x, scale3(cp.normal, cp.depth)), originB);
+  c.rA = F4{rA.x, rA.y, rA.z, 0.0f};
+  c.rB = F4{rB.x, rB.y, rB.z, 0.0f};
+  c.dist = Kokkos::fmin(cp.depth, 0.0f);  // active: transformContact drops dist > 0
+  const ManifoldC one = transformContact(c);
+  const float k = static_cast<float>(mf.num_points);
+  mf.normal_sum = F4{one.normal_sum.x * k, one.normal_sum.y * k, one.normal_sum.z * k, 0.0f};
+  mf.torque_armA_sum =
+      F4{one.torque_armA_sum.x * k, one.torque_armA_sum.y * k, one.torque_armA_sum.z * k, 0.0f};
+  mf.torque_armB_sum =
+      F4{one.torque_armB_sum.x * k, one.torque_armB_sum.y * k, one.torque_armB_sum.z * k, 0.0f};
+  mf.rA_sum = F4{one.rA_sum.x * k, one.rA_sum.y * k, one.rA_sum.z * k, 0.0f};
+  mf.rB_sum = F4{one.rB_sum.x * k, one.rB_sum.y * k, one.rB_sum.z * k, 0.0f};
+  return mf;
+}
+
 /// Per-manifold summary of its active contacts that the refinement reads (filled atomically, so
 /// independent of the contact order): the bounding box of the active shell points (world), the
-/// smallest target distance, and the extremes of the probe body, the target id and the reverse
-/// flag -- equal extremes mean one probe body against one target in forward orientation.
+/// smallest target distance, the extremes of the probe body, the target id and the reverse flag
+/// (equal extremes: one probe body against one target in forward orientation), the world sizes of
+/// probe and target, and the outcome (`status`: -1 not eligible, else a ContactPointStatus).
 struct ManifoldSeed {
   float lo[3], hi[3];
   float minDist;
+  float sizeA, sizeB;      // scale * globalScale of the probe body / target body
   int probeLo, probeHi;    // contact bodyA (the probe body)
   int targetLo, targetHi;  // contact bodyB (a body slot, or wallContactId)
   int reverse;             // any two-way reverse contact (normal.w != 0)
+  int status;
 };
+
+/// Whether a probe body enters the refinement: a grid SDF with a point shell (analytic shapes,
+/// spheres included, keep their path bitwise).
+KOKKOS_INLINE_FUNCTION bool refinableShape(const ShapeDesc& d) {
+  return d.type == SHAPE_GRID_SDF && d.numPoints > 0;
+}
+
+/// The plane or wall SDF a wall contact id `ib` (wallContactId) names: the planes come first.
+KOKKOS_INLINE_FUNCTION ContactTarget boundaryTarget(int ib,
+                                                    Kokkos::View<const PlaneP*, CpMem> planes,
+                                                    int numPlanes,
+                                                    Kokkos::View<const WallSdf*, CpMem> walls) {
+  ContactTarget b;
+  const int wi = wallIndexOf(ib);
+  b.kind = wi < numPlanes ? ContactTarget::kPlane : ContactTarget::kWall;
+  if (b.kind == ContactTarget::kPlane)
+    b.plane = planes(wi);
+  else
+    b.wall = walls(wi - numPlanes);
+  return b;
+}
+
+/// The start and the limits of a seeded manifold's refinement. Start: the centroid of the active
+/// shell points, i.e. the probe body's mean arm (the reduction's canonical arm is B's when the pair
+/// is flipped). Length scales: the grid spacing `h` (tolerance) and an estimate of the shell
+/// spacing, sqrt(area / N) of the bounding sphere (the distance bound).
+KOKKOS_INLINE_FUNCTION ContactPointLimits contactPointLimits(const ManifoldC& mf,
+                                                             const ManifoldSeed& z,
+                                                             const SdfBody& a, float h) {
+  const F4 armSum = z.probeLo == mf.bodyA ? mf.rA_sum : mf.rB_sum;
+  const float invN = 1.0f / static_cast<float>(mf.num_points);
+  const float hShell =
+      a.d.params.x * a.s * Kokkos::sqrt(12.566371f / static_cast<float>(a.d.numPoints));
+  const F3 ext{z.hi[0] - z.lo[0], z.hi[1] - z.lo[1], z.hi[2] - z.lo[2]};
+  return ContactPointLimits{add3(a.pos, F3{armSum.x * invN, armSum.y * invN, armSum.z * invN}),
+                            2.0f * (len3(ext) + hShell), z.minDist, 0.25f * h};
+}
 
 /// The bodies and boundaries a refinement reads: the predicted pose the narrow phase detected
 /// with, the shapes, both sample pools, the planes and the wall SDFs.
@@ -235,19 +355,29 @@ struct ContactPointScene {
   GridView wallGrid;
 };
 
+/// The contacts a refinement reads: [0, num) with their manifold slots (contactSlot of
+/// reduceContactsToManifolds).
+struct ContactSlots {
+  Kokkos::View<const ContactC*, CpMem> contacts;
+  Kokkos::View<const int*, CpMem> slot;
+  int num;
+};
+
 /// Refine the contact point of every eligible manifold in [0, nm) (file comment) and rewrite its
 /// normal_sum / torque_arm*_sum / rA_sum / rB_sum as num_points copies of ONE contact at the
-/// refined point -- so solveVelocityColoredGS sees exactly a one-point manifold; num_points and
-/// the boundary averages (wall velocity, restitution, friction) are left as they are. A manifold
-/// that is not eligible or whose point fails a validity test is left bit for bit unchanged.
-/// `counts(0)` += refined manifolds, `counts(1)` += eligible manifolds kept at the centroid.
-inline void refineManifoldContactPoints(Kokkos::View<const ContactC*, CpMem> contacts, int nc,
-                                        Kokkos::View<const int*, CpMem> contactSlot,
+/// refined point (onePointManifold) -- so solveVelocityColoredGS sees exactly a one-point manifold.
+/// A manifold that is not eligible or whose point fails a validity test is left bit for bit
+/// unchanged. `counts(0)` += refined manifolds, `counts(1)` += eligible manifolds kept at the
+/// centroid. Four launches: seed init, seed (per contact), refine and count (per manifold).
+inline void refineManifoldContactPoints(const ContactSlots& cs,
                                         Kokkos::View<ManifoldC*, CpMem> manifolds, int nm,
                                         const ContactPointScene& scene,
                                         Kokkos::View<int[2], CpMem> counts) {
-  if (nm <= 0 || nc <= 0 || static_cast<int>(contactSlot.extent(0)) < nc)
+  const int nc = cs.num;
+  if (nm <= 0 || nc <= 0 || static_cast<int>(cs.slot.extent(0)) < nc)
     return;
+  const Kokkos::View<const ContactC*, CpMem> contacts = cs.contacts;
+  const Kokkos::View<const int*, CpMem> contactSlot = cs.slot;
   const PosView pos = scene.pos;
   const QuatView quat = scene.quat;
   const ScalarF scale = scene.shapes.scale;
@@ -272,9 +402,11 @@ inline void refineManifoldContactPoints(Kokkos::View<const ContactC*, CpMem> con
           z.hi[c] = -kBig;
         }
         z.minDist = kBig;
+        z.sizeA = z.sizeB = 0.0f;
         z.probeLo = z.targetLo = kIntMax;
         z.probeHi = z.targetHi = -kIntMax;
         z.reverse = 0;
+        z.status = -1;
         seed(m) = z;
       });
   Kokkos::parallel_for(
@@ -291,6 +423,10 @@ inline void refineManifoldContactPoints(Kokkos::View<const ContactC*, CpMem> con
           Kokkos::atomic_max(&z.hi[k], pc[k]);
         }
         Kokkos::atomic_min(&z.minDist, c.dist);
+        // every contact of a forward pair writes the same sizes; max keeps the write defined
+        Kokkos::atomic_max(&z.sizeA, scale(c.bodyA) * globalScale);
+        if (c.bodyB >= 0)
+          Kokkos::atomic_max(&z.sizeB, scale(c.bodyB) * globalScale);
         Kokkos::atomic_min(&z.probeLo, c.bodyA);
         Kokkos::atomic_max(&z.probeHi, c.bodyA);
         Kokkos::atomic_min(&z.targetLo, c.bodyB);
@@ -300,82 +436,41 @@ inline void refineManifoldContactPoints(Kokkos::View<const ContactC*, CpMem> con
       });
   Kokkos::parallel_for(
       "peclet::dem::cpt::refine", Kokkos::RangePolicy<CpExec>(space, 0, nm), KOKKOS_LAMBDA(int m) {
-        ManifoldC mf = manifolds(m);
-        const ManifoldSeed z = seed(m);
-        if (mf.num_points <= 0 || z.probeLo != z.probeHi)
+        const ManifoldC mf = manifolds(m);
+        ManifoldSeed& z = seed(m);
+        const int ia = z.probeLo, ib = z.targetLo;
+        if (mf.num_points <= 0 || ia != z.probeHi)
           return;
-        const int ia = z.probeLo;
-        SdfBody a{ldF3(pos, ia), ldF4(quat, ia), scale(ia) * globalScale, shapes(shapeId(ia))};
-        if (a.d.type != SHAPE_GRID_SDF || a.d.numPoints <= 0)
-          return;  // analytic shapes (spheres included) keep their path bitwise
-        // From here on the manifold is eligible: counted as refined or kept.
-        auto keep = [&]() { Kokkos::atomic_add(&counts(1), 1); };
-        if (z.targetLo != z.targetHi || z.reverse != 0)
-          return keep();  // several walls, or a two-way pair: no single target (D3)
+        const SdfBody a{ldF3(pos, ia), ldF4(quat, ia), z.sizeA, shapes(shapeId(ia))};
+        if (!refinableShape(a.d))
+          return;
+        z.status = kContactPointInvalid;  // eligible from here on: refined or kept
+        if (ib != z.targetHi || z.reverse != 0)
+          return;  // several walls, or a two-way pair: no single target (D3)
         ContactTarget b;
-        const int ib = z.targetLo;
-        if (ib < 0) {
-          const int wi = wallIndexOf(ib);
-          if (wi < numPlanes) {
-            b.kind = ContactTarget::kPlane;
-            b.plane = planes(wi);
-          } else {
-            b.kind = ContactTarget::kWall;
-            b.wall = walls(wi - numPlanes);
-          }
-        } else {
+        if (ib >= 0) {
           b.kind = ContactTarget::kBody;
-          b.body =
-              SdfBody{ldF3(pos, ib), ldF4(quat, ib), scale(ib) * globalScale, shapes(shapeId(ib))};
+          b.body = SdfBody{ldF3(pos, ib), ldF4(quat, ib), z.sizeB, shapes(shapeId(ib))};
+        } else {
+          b = boundaryTarget(ib, planes, numPlanes, walls);
         }
-        // Start: the centroid of the active shell points, i.e. the probe body's mean arm (the
-        // canonical arm of the reduction is B's when the pair is flipped).
-        const bool probeIsCanonA = (ia == mf.bodyA);
-        const float invN = 1.0f / static_cast<float>(mf.num_points);
-        const F4 armSum = probeIsCanonA ? mf.rA_sum : mf.rB_sum;
-        const F3 x0 = add3(a.pos, F3{armSum.x * invN, armSum.y * invN, armSum.z * invN});
-        // Length scales: the grid spacing (probe step, surface tolerance) and an estimate of the
-        // shell spacing, sqrt(area / N) of the bounding sphere (distance bound).
         const float h =
             a.s / Kokkos::fmax(a.d.grid.invSpacing.x,
                                Kokkos::fmax(a.d.grid.invSpacing.y, a.d.grid.invSpacing.z));
-        const float rb = a.d.params.x * a.s;
-        const float hShell = rb * Kokkos::sqrt(12.566371f / static_cast<float>(a.d.numPoints));
-        const ContactPoint cp = refineContactPoint(a, b, x0, h, 0.01f / rb, sdfGrid, wallGrid);
-        if (cp.status != kContactPointRefined)
-          return keep();
-        const F3 d0 = sub3(cp.x, x0);
-        const F3 ext{z.hi[0] - z.lo[0], z.hi[1] - z.lo[1], z.hi[2] - z.lo[2]};
-        const float bound = 2.0f * (len3(ext) + hShell);
-        const float tol = 0.25f * h;
-        const bool finite = Kokkos::isfinite(cp.x.x) && Kokkos::isfinite(cp.x.y) &&
-                            Kokkos::isfinite(cp.x.z) && Kokkos::isfinite(cp.depth);
-        if (!finite || !(Kokkos::fabs(bodySdf(a, cp.x, sdfGrid)) <= tol) ||
-            !(cp.depth <= z.minDist + tol) || !(len3(d0) <= bound))
-          return keep();
-        // One contact at the refined point, in the narrow phase's form (normal = B's outward
-        // normal, rA / rB the surface points on A / B, pA = pB + normal * dist), transformed and
-        // aligned exactly like a detected one.
-        ContactC c{};
-        c.bodyA = ia;
-        c.bodyB = ib;
-        c.normal = F4{cp.normal.x, cp.normal.y, cp.normal.z, 0.0f};
-        const F3 pB = sub3(cp.x, scale3(cp.normal, cp.depth));
-        const F3 rA = sub3(cp.x, a.pos);
-        const F3 rB = (ib >= 0) ? sub3(pB, b.body.pos) : pB;  // a wall stores its world point
-        c.rA = F4{rA.x, rA.y, rA.z, 0.0f};
-        c.rB = F4{rB.x, rB.y, rB.z, 0.0f};
-        c.dist = Kokkos::fmin(cp.depth, 0.0f);  // active: transformContact drops dist > 0
-        const ManifoldC one = transformContact(c);
-        const float k = static_cast<float>(mf.num_points);
-        auto times = [k](F4 v) { return F4{v.x * k, v.y * k, v.z * k, 0.0f}; };
-        mf.normal_sum = times(one.normal_sum);
-        mf.torque_armA_sum = times(one.torque_armA_sum);
-        mf.torque_armB_sum = times(one.torque_armB_sum);
-        mf.rA_sum = times(one.rA_sum);
-        mf.rB_sum = times(one.rB_sum);
-        manifolds(m) = mf;
-        Kokkos::atomic_add(&counts(0), 1);
+        const ContactPointLimits lim = contactPointLimits(mf, z, a, h);
+        const ContactPoint cp =
+            refineContactPoint(a, b, lim.x0, ContactPointScales{h, 0.01f / (a.d.params.x * a.s)},
+                               SdfPools{sdfGrid, wallGrid});
+        z.status = contactPointStatus(cp, a, lim, sdfGrid);
+        if (z.status != kContactPointRefined)
+          return;
+        manifolds(m) = onePointManifold(mf, cp, ContactIds{ia, ib}, a.pos, b.body.pos);
+      });
+  Kokkos::parallel_for(
+      "peclet::dem::cpt::count", Kokkos::RangePolicy<CpExec>(space, 0, nm), KOKKOS_LAMBDA(int m) {
+        const int st = seed(m).status;
+        if (st >= 0)
+          Kokkos::atomic_add(&counts(st == kContactPointRefined ? 0 : 1), 1);
       });
   space.fence();
 }
