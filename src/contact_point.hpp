@@ -391,7 +391,8 @@ struct ContactPointScene {
 };
 
 /// The per-manifold scratch and the device counters of a refinement: `seed` holds at least nm
-/// entries (grow-only, owned by the caller so no step allocates), `counts(0/1)` += refined / kept.
+/// entries (grow-only, owned by the caller so no step allocates), `counts(0/1)` = refined / kept
+/// manifolds of the last call.
 struct ContactPointScratch {
   Kokkos::View<ManifoldSeed*, CpMem> seed;
   Kokkos::View<int[2], CpMem> counts;
@@ -405,21 +406,43 @@ struct ContactSlots {
   int num;
 };
 
+/// The refined point of one seeded manifold against its single target `b`, with its final
+/// ContactPointStatus in `status`: the D3 extent guard, then the refinement from the centroid and
+/// its validity test.
+KOKKOS_INLINE_FUNCTION ContactPoint seededContactPoint(const ManifoldC& mf, const ManifoldSeed& z,
+                                                       const SdfBody& a, const ContactTarget& b,
+                                                       const SdfPools& pools) {
+  ContactPoint cp;
+  cp.status = kContactPointSpread;
+  if (z.spread > patchSpreadBound(a, z.minDist))
+    return cp;  // several patches: the centroid stays (D3 guard)
+  const float h = a.s / Kokkos::fmax(a.d.grid.invSpacing.x,
+                                     Kokkos::fmax(a.d.grid.invSpacing.y, a.d.grid.invSpacing.z));
+  const ContactPointLimits lim = contactPointLimits(mf, z, a, h);
+  cp = refineContactPoint(a, b, lim.x0, ContactPointScales{h, 0.01f / (a.d.params.x * a.s)}, pools);
+  cp.status = contactPointStatus(cp, a, lim, pools.body);
+  return cp;
+}
+
 /// Refine the contact point of every eligible manifold in [0, nm) (file comment) and rewrite its
 /// normal_sum / torque_arm*_sum / rA_sum / rB_sum as num_points copies of ONE contact at the
 /// refined point (onePointManifold) -- so solveVelocityColoredGS sees exactly a one-point manifold.
 /// A manifold that is not eligible or whose point fails a validity test is left bit for bit
-/// unchanged. `counts(0)` += refined manifolds, `counts(1)` += eligible manifolds kept at the
-/// centroid. Four launches on the default instance (seed init, seed per contact, refine and count
-/// per manifold), no fence and no allocation: the solve's kernels follow in stream order.
+/// unchanged. Sets `counts(0)` to the refined manifolds and `counts(1)` to the eligible manifolds
+/// kept at the centroid. Three launches on the default instance (seed init with the counter reset,
+/// seed per contact, refine per manifold with one counter atomic each), no fence and no
+/// allocation: the solve's kernels follow in stream order.
 inline void refineManifoldContactPoints(const ContactSlots& cs,
                                         Kokkos::View<ManifoldC*, CpMem> manifolds, int nm,
                                         const ContactPointScene& scene,
                                         const ContactPointScratch& scratch) {
   const int nc = cs.num;
+  CpExec space;
   if (nm <= 0 || nc <= 0 || static_cast<int>(cs.slot.extent(0)) < nc ||
-      static_cast<int>(scratch.seed.extent(0)) < nm)
+      static_cast<int>(scratch.seed.extent(0)) < nm) {
+    Kokkos::deep_copy(space, scratch.counts, 0);  // nothing refined (async)
     return;
+  }
   const Kokkos::View<ManifoldSeed*, CpMem> seed = scratch.seed;
   const Kokkos::View<int[2], CpMem> counts = scratch.counts;
   const Kokkos::View<const ContactC*, CpMem> contacts = cs.contacts;
@@ -434,7 +457,6 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
   const Kokkos::View<const PlaneP*, CpMem> planes = scene.planes;
   const int numPlanes = scene.numPlanes;
   const Kokkos::View<const WallSdf*, CpMem> walls = scene.walls;
-  CpExec space;
   constexpr float kBig = 3.0e38f;
   constexpr int kIntMax = 0x7fffffff;
   Kokkos::parallel_for(
@@ -453,6 +475,8 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
         z.reverse = 0;
         z.status = -1;
         seed(m) = z;
+        if (m == 0)
+          counts(0) = counts(1) = 0;
       });
   Kokkos::parallel_for(
       "peclet::dem::cpt::seed", Kokkos::RangePolicy<CpExec>(space, 0, nc), KOKKOS_LAMBDA(int i) {
@@ -490,38 +514,22 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
           return;
         const SdfBody a{ldF3(pos, ia), ldF4(quat, ia), z.sizeA, shapes(shapeId(ia))};
         if (!refinableShape(a.d))
-          return;
-        z.status = kContactPointInvalid;  // eligible from here on: refined or kept
-        if (ib != z.targetHi || z.reverse != 0)
-          return;  // several walls, or a two-way pair: no single target (D3)
+          return;  // not eligible: status stays -1, not counted
         ContactTarget b;
-        if (ib >= 0) {
-          b.kind = ContactTarget::kBody;
-          b.body = SdfBody{ldF3(pos, ib), ldF4(quat, ib), z.sizeB, shapes(shapeId(ib))};
-        } else {
-          b = boundaryTarget(ib, planes, numPlanes, walls);
+        ContactPoint cp;  // status kContactPointInvalid: several walls or a two-way pair (D3)
+        if (ib == z.targetHi && z.reverse == 0) {
+          if (ib >= 0) {
+            b.kind = ContactTarget::kBody;
+            b.body = SdfBody{ldF3(pos, ib), ldF4(quat, ib), z.sizeB, shapes(shapeId(ib))};
+          } else {
+            b = boundaryTarget(ib, planes, numPlanes, walls);
+          }
+          cp = seededContactPoint(mf, z, a, b, SdfPools{sdfGrid, wallGrid});
         }
-        if (z.spread > patchSpreadBound(a, z.minDist)) {
-          z.status = kContactPointSpread;
-          return;  // several patches: the centroid stays (D3 guard)
-        }
-        const float h =
-            a.s / Kokkos::fmax(a.d.grid.invSpacing.x,
-                               Kokkos::fmax(a.d.grid.invSpacing.y, a.d.grid.invSpacing.z));
-        const ContactPointLimits lim = contactPointLimits(mf, z, a, h);
-        const ContactPoint cp =
-            refineContactPoint(a, b, lim.x0, ContactPointScales{h, 0.01f / (a.d.params.x * a.s)},
-                               SdfPools{sdfGrid, wallGrid});
-        z.status = contactPointStatus(cp, a, lim, sdfGrid);
-        if (z.status != kContactPointRefined)
-          return;
-        manifolds(m) = onePointManifold(mf, cp, ContactIds{ia, ib}, a.pos, b.body.pos);
-      });
-  Kokkos::parallel_for(
-      "peclet::dem::cpt::count", Kokkos::RangePolicy<CpExec>(space, 0, nm), KOKKOS_LAMBDA(int m) {
-        const int st = seed(m).status;
-        if (st >= 0)
-          Kokkos::atomic_add(&counts(st == kContactPointRefined ? 0 : 1), 1);
+        z.status = cp.status;
+        if (z.status == kContactPointRefined)
+          manifolds(m) = onePointManifold(mf, cp, ContactIds{ia, ib}, a.pos, b.body.pos);
+        Kokkos::atomic_add(&counts(z.status == kContactPointRefined ? 0 : 1), 1);
       });
 }
 

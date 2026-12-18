@@ -770,8 +770,6 @@ inline void refineOneShotContactPoints(Particles& P, int nc, int nm) {
     P.manifoldSeeds = Kokkos::View<ManifoldSeed*, CpMem>(
         Kokkos::view_alloc("peclet::dem::manifoldSeeds", Kokkos::WithoutInitializing),
         static_cast<std::size_t>(nm) + nm / 2 + 64);
-  CpExec space;
-  Kokkos::deep_copy(space, P.contactPointCounts, 0);  // async: no host fence in the step
   refineManifoldContactPoints(ContactSlots{P.contacts, P.contactSlot, nc}, P.manifolds, nm,
                               ContactPointScene{.pos = P.posPred,
                                                 .quat = P.quatPred,
