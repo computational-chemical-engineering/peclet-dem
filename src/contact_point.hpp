@@ -24,6 +24,9 @@
 /// The refined point is kept only when it is valid (finite; on A's surface; at least as deep as
 /// the deepest active shell point; within a bounded distance of the start; a measurably curved,
 /// i.e. unique, deepest point); otherwise the manifold is left exactly as the reduction wrote it.
+/// A manifold whose active set is wider than one contact patch (several separate patches, e.g. a
+/// ring landing flat) is not refined at all: the refinement would converge to one patch and put
+/// the whole impulse there, while the centroid is the right one-point form (D3 guard).
 /// Only manifolds whose probe body is a grid SDF enter (analytic shapes, spheres included, keep
 /// their path bitwise), and only those with one target (one wall, or one body in forward one-way
 /// orientation).
@@ -48,6 +51,7 @@ enum ContactPointStatus : int {
   kContactPointStationary = 1,  // the start already satisfies the contact condition
   kContactPointFlat = 2,        // no measurable tangential curvature: deepest point not unique
   kContactPointInvalid = 3,     // degenerate gradient, non-finite, off-surface, too shallow or far
+  kContactPointSpread = 4,      // the active set is wider than one patch (several patches, D3)
 };
 
 /// The shell body A of a contact point refinement: its pose, size and grid-SDF shape.
@@ -292,12 +296,15 @@ KOKKOS_INLINE_FUNCTION ManifoldC onePointManifold(ManifoldC mf, const ContactPoi
 
 /// Per-manifold summary of its active contacts that the refinement reads (filled atomically, so
 /// independent of the contact order): the bounding box of the active shell points (world), the
-/// smallest target distance, the extremes of the probe body, the target id and the reverse flag
-/// (equal extremes: one probe body against one target in forward orientation), the world sizes of
-/// probe and target, and the outcome (`status`: -1 not eligible, else a ContactPointStatus).
+/// smallest target distance, the tangential extent of the active set (the largest distance of an
+/// active shell point from the manifold's centroid in the plane normal to its normal), the
+/// extremes of the probe body, the target id and the reverse flag (equal extremes: one probe body
+/// against one target in forward orientation), the world sizes of probe and target, and the
+/// outcome (`status`: -1 not eligible, else a ContactPointStatus).
 struct ManifoldSeed {
   float lo[3], hi[3];
   float minDist;
+  float spread;
   float sizeA, sizeB;      // scale * globalScale of the probe body / target body
   int probeLo, probeHi;    // contact bodyA (the probe body)
   int targetLo, targetHi;  // contact bodyB (a body slot, or wallContactId)
@@ -326,20 +333,48 @@ KOKKOS_INLINE_FUNCTION ContactTarget boundaryTarget(int ib,
   return b;
 }
 
+/// The probe body's mean active arm in a manifold, i.e. the centroid of its active shell points
+/// relative to the probe's centre (the reduction's canonical arm is B's when the pair is flipped).
+KOKKOS_INLINE_FUNCTION F3 probeArm(const ManifoldC& mf, int probe) {
+  const F4 armSum = probe == mf.bodyA ? mf.rA_sum : mf.rB_sum;
+  const float invN = 1.0f / static_cast<float>(mf.num_points);
+  return F3{armSum.x * invN, armSum.y * invN, armSum.z * invN};
+}
+
+/// An estimate of the shell spacing of a probe body: sqrt(area / N) of its bounding sphere.
+KOKKOS_INLINE_FUNCTION float shellSpacing(const SdfBody& a) {
+  return a.d.params.x * a.s * Kokkos::sqrt(12.566371f / static_cast<float>(a.d.numPoints));
+}
+
+/// The largest tangential extent of a one-patch active set (D3 guard): three shell spacings plus
+/// twice the chord half-width sqrt(2 R_b |d|) of the bounding sphere cut at the deepest active
+/// depth d. A wider active set is taken to hold several separate patches and is not refined.
+KOKKOS_INLINE_FUNCTION float patchSpreadBound(const SdfBody& a, float minDist) {
+  return 3.0f * shellSpacing(a) +
+         2.0f * Kokkos::sqrt(2.0f * a.d.params.x * a.s * Kokkos::fabs(minDist));
+}
+
 /// The start and the limits of a seeded manifold's refinement. Start: the centroid of the active
-/// shell points, i.e. the probe body's mean arm (the reduction's canonical arm is B's when the pair
-/// is flipped). Length scales: the grid spacing `h` (tolerance) and an estimate of the shell
-/// spacing, sqrt(area / N) of the bounding sphere (the distance bound).
+/// shell points (probeArm). Length scales: the grid spacing `h` (tolerance) and the shell spacing
+/// estimate (the distance bound).
 KOKKOS_INLINE_FUNCTION ContactPointLimits contactPointLimits(const ManifoldC& mf,
                                                              const ManifoldSeed& z,
                                                              const SdfBody& a, float h) {
-  const F4 armSum = z.probeLo == mf.bodyA ? mf.rA_sum : mf.rB_sum;
-  const float invN = 1.0f / static_cast<float>(mf.num_points);
-  const float hShell =
-      a.d.params.x * a.s * Kokkos::sqrt(12.566371f / static_cast<float>(a.d.numPoints));
   const F3 ext{z.hi[0] - z.lo[0], z.hi[1] - z.lo[1], z.hi[2] - z.lo[2]};
-  return ContactPointLimits{add3(a.pos, F3{armSum.x * invN, armSum.y * invN, armSum.z * invN}),
-                            2.0f * (len3(ext) + hShell), z.minDist, 0.25f * h};
+  return ContactPointLimits{add3(a.pos, probeArm(mf, z.probeLo)),
+                            2.0f * (len3(ext) + shellSpacing(a)), z.minDist, 0.25f * h};
+}
+
+/// Distance of the active shell point `p` of probe body `probe` (centre `posProbe`) from the
+/// manifold's centroid in the plane normal to the manifold's normal (0 on a degenerate normal).
+KOKKOS_INLINE_FUNCTION float tangentialOffset(const ManifoldC& mf, int probe, F3 posProbe, F3 p) {
+  const F3 nS{mf.normal_sum.x, mf.normal_sum.y, mf.normal_sum.z};
+  const float ln = len3(nS);
+  if (!(ln > 0.0f) || mf.num_points <= 0)
+    return 0.0f;
+  const F3 n = scale3(nS, 1.0f / ln);
+  const F3 d = sub3(p, add3(posProbe, probeArm(mf, probe)));
+  return len3(sub3(d, scale3(n, dot3(d, n))));
 }
 
 /// The bodies and boundaries a refinement reads: the predicted pose the narrow phase detected
@@ -411,6 +446,7 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
           z.hi[c] = -kBig;
         }
         z.minDist = kBig;
+        z.spread = 0.0f;
         z.sizeA = z.sizeB = 0.0f;
         z.probeLo = z.targetLo = kIntMax;
         z.probeHi = z.targetHi = -kIntMax;
@@ -424,7 +460,8 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
         const int m = contactSlot(i);
         if (c.dist > 0.0f || m < 0 || m >= nm)
           return;  // inactive (as in transformContact), or a manifold outside the solved range
-        const F3 p = add3(ldF3(pos, c.bodyA), F3{c.rA.x, c.rA.y, c.rA.z});
+        const F3 posA = ldF3(pos, c.bodyA);
+        const F3 p = add3(posA, F3{c.rA.x, c.rA.y, c.rA.z});
         const float pc[3] = {p.x, p.y, p.z};
         ManifoldSeed& z = seed(m);
         for (int k = 0; k < 3; ++k) {
@@ -432,6 +469,7 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
           Kokkos::atomic_max(&z.hi[k], pc[k]);
         }
         Kokkos::atomic_min(&z.minDist, c.dist);
+        Kokkos::atomic_max(&z.spread, tangentialOffset(manifolds(m), c.bodyA, posA, p));
         // every contact of a forward pair writes the same sizes; max keeps the write defined
         Kokkos::atomic_max(&z.sizeA, scale(c.bodyA) * globalScale);
         if (c.bodyB >= 0)
@@ -462,6 +500,10 @@ inline void refineManifoldContactPoints(const ContactSlots& cs,
           b.body = SdfBody{ldF3(pos, ib), ldF4(quat, ib), z.sizeB, shapes(shapeId(ib))};
         } else {
           b = boundaryTarget(ib, planes, numPlanes, walls);
+        }
+        if (z.spread > patchSpreadBound(a, z.minDist)) {
+          z.status = kContactPointSpread;
+          return;  // several patches: the centroid stays (D3 guard)
         }
         const float h =
             a.s / Kokkos::fmax(a.d.grid.invSpacing.x,
