@@ -50,8 +50,11 @@ enum ContactPointStatus : int {
   kContactPointRefined = 0,
   kContactPointStationary = 1,  // the start already satisfies the contact condition
   kContactPointFlat = 2,        // no measurable tangential curvature: deepest point not unique
-  kContactPointInvalid = 3,     // degenerate gradient, non-finite, off-surface, too shallow or far
+  kContactPointInvalid = 3,     // degenerate gradient, non-finite, or no single target
   kContactPointSpread = 4,      // the active set is wider than one patch (several patches, D3)
+  kContactPointOffSurface = 5,  // |phi_A(x_c)| above the tolerance
+  kContactPointShallow = 6,     // shallower than the deepest active shell point
+  kContactPointFar = 7,         // farther from the centroid than the distance bound
 };
 
 /// The shell body A of a contact point refinement: its pose, size and grid-SDF shape.
@@ -249,16 +252,19 @@ struct ContactPointLimits {
 /// The validity test of a refined point (D2 fallback): finite, on A's surface, at least as deep as
 /// the deepest active shell point, and within the bounded distance of the start. Returns
 /// kContactPointRefined for a valid point, the refinement's own status when it stopped early,
-/// and kContactPointInvalid otherwise.
+/// and otherwise the first test that failed (Invalid: non-finite; OffSurface; Shallow; Far).
 KOKKOS_INLINE_FUNCTION int contactPointStatus(const ContactPoint& cp, const SdfBody& a,
                                               const ContactPointLimits& lim, GridView sdfGrid) {
   if (cp.status != kContactPointRefined)
     return cp.status;
-  const bool finite = Kokkos::isfinite(cp.x.x) && Kokkos::isfinite(cp.x.y) &&
-                      Kokkos::isfinite(cp.x.z) && Kokkos::isfinite(cp.depth);
-  const bool valid = finite && Kokkos::fabs(bodySdf(a, cp.x, sdfGrid)) <= lim.tol &&
-                     cp.depth <= lim.minDist + lim.tol && len3(sub3(cp.x, lim.x0)) <= lim.maxShift;
-  return valid ? kContactPointRefined : kContactPointInvalid;
+  if (!(Kokkos::isfinite(cp.x.x) && Kokkos::isfinite(cp.x.y) && Kokkos::isfinite(cp.x.z) &&
+        Kokkos::isfinite(cp.depth)))
+    return kContactPointInvalid;
+  if (!(Kokkos::fabs(bodySdf(a, cp.x, sdfGrid)) <= lim.tol))
+    return kContactPointOffSurface;
+  if (!(cp.depth <= lim.minDist + lim.tol))
+    return kContactPointShallow;
+  return len3(sub3(cp.x, lim.x0)) <= lim.maxShift ? kContactPointRefined : kContactPointFar;
 }
 
 /// The manifold of `mf` rewritten as num_points copies of ONE contact at the refined point, in the
