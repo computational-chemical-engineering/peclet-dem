@@ -205,3 +205,14 @@ CUDA/host difference were found sound. Three fixes before landing:
 - G3 (SDF sphere) is restated: grid-SDF spheres at non-aligned orientation were not exact before
   (0.468-0.4998, centroid lever arm) and are 0.5 now: an intended behaviour change. Update §6.
 - Re-run G1 (state_hash 9/9, full host ctest count), G5 and G6 after the fixes; update §6 in place.
+
+## 8. Landing state (rewritten in place; 2026-12-18 17:30 CET)
+
+- Desk card `dem-impulse-point-land` signed A (2026-12-18T16:19Z), VERIFIED by the landing session
+  against the exact action: merge into dem main and push; rescan the code-health baseline on the
+  merge commit; register entry + dem pointer bump in the umbrella, pushed. No version bump, no tag.
+- Condition of A, NOT yet met: quiet-machine GPU timing <= 2 % in both orderings. Slot from
+  thermo-foundation: 19 Dec 02:30Z-03:00Z, job `ip_g7q` (script scratchpad `g7f3.sh`, 8+8 runs).
+  If > 2 %: do not land, report to hub. If the slot is lost: ask thermo-foundation for another.
+- After landing: write `executed` on the card; send the dem main sha to peclet-papers (re-runs T1)
+  and peclet-health (baseline rescan if not done here); remove this worktree.
