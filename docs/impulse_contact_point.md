@@ -111,3 +111,57 @@ Report ≤ 30 lines: sha, the gate table, anything you had to stop on. If the de
 (the SDF minimisation does not reach 0.005, the manifold fields cannot represent a one-point
 contact without forking the solver, a consumer of those fields breaks), STOP and report the
 evidence instead of choosing another design.
+
+## 5a. Implementation choices (engineer, 2026-12-18; each isolated, each reversible)
+
+- **Grid SDF probe bodies only.** A manifold enters when its probe body (contact `bodyA`) is a
+  `SHAPE_GRID_SDF` with a shell; analytic shapes (sphere, box, hollow cylinder) and composed
+  `SHAPE_SCENE` bodies keep today's path bitwise. Targets: plane, wall SDF (grid or tree), any body SDF.
+- **Gradient stencil = one grid spacing per axis** for grid SDFs inside the refinement (the narrow
+  phase keeps its eps = 1e-4). Measured on the G3 ellipsoid (96^3 grid): support-point error
+  <= 0.21 mm in 3 steps with the h stencil; up to 125 mm (secant diverges on the cell-wise constant
+  slope) with eps = 1e-4. On a trilinear field the h stencil is exact for a quadratic.
+- **4 tangential steps** (probe of one grid spacing, then Barzilai-Borwein secant steps); 3 already
+  reach the grid floor. Status: stationary start (|P_t n_B| < 1e-4) keeps the centroid; a secant
+  curvature below 0.01 / (bounding radius) counts as "deepest point not unique" (flat) and keeps it.
+- **Validity bounds:** |phi_A(x_c)| <= h/4; phi_B(x_c) <= min active dist + h/4; |x_c - start| <=
+  2 (active-set bbox diagonal + shell spacing estimate R_b sqrt(4 pi / N)).
+- **Manifold rewrite:** num_points copies of `transformContact` of one synthetic contact at x_c
+  (normal = target's normal at x_c, mid-point shift as for a detected contact); num_points and the
+  wall-velocity / restitution / friction averages are kept. Wall velocity is still the patch
+  average, not evaluated at x_c (moving walls: open item).
+- **Not refined:** a manifold with contacts on several walls, a two-way (reverse) contact, or
+  contacts whose probe body differs (pairKey merges all walls of a body).
+- Diagnostics: `diagnostics.split_stats()` gains `contact_points_refined` / `contact_points_kept`
+  (last g = 0 one-shot substep; device counters, read on demand).
+
+## 5b. Open items
+
+- D3: patch clustering for several separate contact patches (concave / irregular bodies).
+- D4: the PGS path (|g| > 0), friction and the position projection still use the per-point form.
+- Body-body curved targets (T2/T3, measured, dt = 1e-3/8, 0..90 deg): the refinement is accepted
+  (diagnostics: refined 1, kept 0 per impact step) and max |e_cn1 - 0.5| falls 0.090 -> 0.039 (T2),
+  0.080 -> 0.068 (T3s), 0.097 -> 0.042 (T3e), but not to the wall level. Cause not established;
+  candidates: n_c = grad phi_B at A's deepest point differs from the closest-point pair's common
+  normal under overlap (Feng eq. 48 is the pair, not A's point), two-step impact events, the
+  harness's contact measure. Needs its own diagnosis before any change.
+- SHAPE_SCENE probe bodies (analytic gradient, no grid spacing for the probe step).
+- Moving walls: wall velocity at x_c instead of the patch average.
+
+## 6. Results (host-serial harness tree, host-openmp test tree, RTX 5080 CUDA tree)
+
+| gate | measured | verdict |
+|---|---|---|
+| G1 spheres / battery | state_hash 9/9 cases identical to bf8bdc4 (incl. sdf_shape, mpi np1/np2); ctest 304/304 at bf8bdc4, 305/305 after (+ contact_point); no reference moved | pass |
+| G2 T1, 2104 shell | max \|e_cn1 - 0.5\| = 5.2e-4 (10..80 deg, dt/8 and dt/32; was 2.7e-2); max \|e(dt/8) - e(dt/32)\| = 3.8e-4 | pass |
+| G2 568 / 7456 shell | 3.5e-4 / 3.5e-4 (were 8.9e-2 / 1.2e-2): no longer set by the shell | (report) |
+| G3 head-on ellipsoid | 400/1600/6400 shells, 0 and 90 deg: change 0 (bitwise e_cn1) | pass |
+| G3 SDF sphere | 8 orientations x 400/1600 x v 1, 3: change up to 3.2e-2 -- bf8bdc4 gives 0.468..0.4998 (centroid lever arm), now 0.500000 at every row | miss by the letter (premise "exact today" false) |
+| G4 flat face | grid box face down and tilted 0.3 deg: trajectories bitwise = bf8bdc4; counted kept 1 / 2, refined 0 | pass |
+| G5 MPI | MPI ctests np 1, 2, 4 pass in the battery (tolerances unchanged); extra: oblique grid-SDF pair across the rank split, step_mpi np 1 and 2 bitwise = serial step, 1 refined manifold | pass |
+| G6 device | T1 30 deg, 2104: CUDA - host = 8.9e-7 (dt/8), 6.5e-7 (dt/32); bf8bdc4 CUDA = host bitwise on this row | pass (margin 1.1e-7) |
+| G7 cost GPU | 12000 grid-SDF ellipsoids, 2.07 M contacts/step, identical start state: +1.7 % (4+4 reps, order balanced: 42.61 vs 41.91 ms); an earlier ref-first set gave +2.9 %; nsys: refinement kernels 0.14 ms/step (0.33 %) | pass on the balanced set; borderline |
+| G7 cost host | same case, OpenMP 8 threads, 3+3 reps balanced: 2194.8 vs 2201.8 ms/step (-0.3 %) | pass |
+| G8 unit test | `test_contact_point`: 64^3 ellipsoid, 0..80 deg, starts 0-30 mm off: max error 0.79 mm (spacing 16-37 mm); flat box not refined; launcher counters (1, 0) | pass |
+
+Code health: `.codehealth/ratchet.sh origin/main` PASS (K debt 0.0 -> 0.0).
