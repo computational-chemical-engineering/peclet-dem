@@ -227,3 +227,9 @@ CUDA/host difference were found sound. Three fixes before landing:
   iteration counts (+0.34 %). Quiet-slot confirmation: the 12-state campaign (one summary line).
 - After landing: write `executed` on the card; send the dem main sha to peclet-papers (re-runs T1)
   and peclet-health (baseline rescan if not done here); remove this worktree.
+- 2026-12-19 10:40 CET: Desk card `dem-impulse-point-cost` signed A (09:31Z), VERIFIED by the landing
+  session; it supersedes `dem-impulse-point-land`. Condition: the 12-start-state quiet GPU timing
+  (slot 20 Dec 01:00Z, job `ip_g7s`) shows a mean cost <= 2 % per step; then merge + push dem main,
+  baseline rescan (peclet-health offered to do it given the sha; `codehealth` is not on this PATH),
+  umbrella: register entry + CHANGELOG entry (the changelog lives in the umbrella, dem has none) +
+  dem pointer, pushed. Above 2 %: do not land, report to hub.
