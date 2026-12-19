@@ -170,7 +170,9 @@ Updated in place after the review fixes (work order 2, heads 2592830 F1, 6473f28
 | F2 unit test | `test_contact_point`, tolerance hMin/16 = 1.03 mm: plane 0.79 mm (45 cases); analytic sphere target 0.044 mm, both pair orders; GS sweep \|dP\| 6.1e-8, \|dL\| 4.2e-8 at impulse 1.64, e = 0.500000 at the refined point; wall-SDF target 0.31 mm, \|n + n_wall\| 1.4e-7; rejection branches extent / depth / shift / flat with counters (0, 1) and the manifold untouched, surface on `contactPointStatus` | pass |
 | G5 MPI | MPI ctests np 1, 2, 4 pass in the battery (tolerances unchanged); new committed `python_mpi_contact_point_mpi_np{1,2,4}`: oblique grid-SDF pair across the rank split, step_mpi bitwise = serial (max diff 0, also at OMP 2, np 2), 1 refined manifold | pass |
 | G6 device | T1 30 deg, 2104: CUDA - host = 8.9e-7 (dt/8), 6.5e-7 (dt/32) at f43e791 | pass (margin 1.1e-7) |
-| G7 cost GPU (after F3) | 12000 grid-SDF ellipsoids, 2.07 M contacts/step, 175 refined manifolds/step, same start state, uptime load 14-16 (another 12-core job): ref-first pairs 49.72 vs 51.05 ms/step (**+2.7 %**), new-first pairs 46.50 vs 46.88 (+0.8 %), all 8+8 +1.8 %. nsys (62 steps): refinement kernels 0.141 ms/step = 0.33 % (refine 90.6 us, seed 43.1 us, init 6.9 us); all GPU kernels +0.126 ms/step (+0.29 %); launches 3 per substep (was 5, ~4 us each host-side). The machine's run-to-run spread (ref 42.4..50.9 ms) exceeds the effect | **miss** in the ref-first ordering (kernel cost 0.3 %) |
+| G7 cost GPU (after F3) | 12000 grid-SDF ellipsoids, 2.07 M contacts/step, 175 refined manifolds/step, same start state. Quiet slot (§8): ref-first +2.45 %, new-first +1.92 % (0.9 ms/step); loaded machine: +2.7 % / +0.8 %. The earlier nsys kernel split (0.14 ms/step) MISSED the CUDA-graph-replayed kernels (nsys default `--cuda-graph-trace=graph`): the position loop, 12.5 ms/substep, was invisible to `cuda_gpu_kern_sum` | **miss** as measured (cause below: workload, not overhead) |
+| G7 split (2026-12-19, nsys `--cuda-graph-trace=node`, one NVTX range per substep, 3 x 40 substeps per build from the G7 state) | GPU busy per substep: ref 38.84, `nowrite` 39.01, new 39.72 ms (`nowrite` = this head with the manifold write disabled: all three kernels run, result = ref). Fit over all substeps: busy = 2.518 ms x pos_iters + 0.143 ms x [new] + const. The refinement itself: 0.141 ms/substep (3 kernels, 0.34 %), no host stall (GPU idle `nowrite` - ref = -0.10 ms at equal iterations, no extra sync, memcpy, malloc or graph rebuild; graph launches = pos iterations in all builds). The rest: `solvePositionColoredGS` +0.72 ms/substep, because the new trajectory needs more overlap-projection iterations: 5.30 vs 5.01 per substep (+0.29 x 2.5 ms = 0.73 ms) | refinement 0.34 %; the remainder is position-projection work on a different trajectory |
+| G7 like-for-like (12 independent start states, seeds 1-6, 8-13, 150 warm-up substeps by the ref build, 50 substeps each) | position iterations new - ref: +0.197 +- 0.097 and +0.150 +- 0.043 per substep (two campaigns; GPU runs are not bitwise reproducible); already in the FIRST substep from an identical state in 4 of 12 states (the refined impulse changes the predicted positions the projection starts from). New also ends with more contacts (+70 of 2.08 M), higher <v^2> (+0.1 %) and lower <w^2> (-1 %) in every state: consistent with the centroid lever arm's spurious spin and under-restitution gone. Expected cost: 0.14 + 0.16..0.20 x 2.5 = 0.54..0.64 ms = +1.3..1.5 % over states; +2.1 % on the single G7 state (+0.29 iterations): matches the quiet +1.9 / +2.45 %. Daytime wall-clock (load 24) is noise-dominated at 1 % | the single-state gate does not compare like with like; the cost is intrinsic to the changed result |
 | G7 cost host | same case, OpenMP 8 threads, 3+3 reps balanced (before F3): 2194.8 vs 2201.8 ms/step (-0.3 %) | pass |
 | G8 unit test | see F2 unit test | pass |
 
@@ -206,7 +208,7 @@ CUDA/host difference were found sound. Three fixes before landing:
   (0.468-0.4998, centroid lever arm) and are 0.5 now: an intended behaviour change. Update §6.
 - Re-run G1 (state_hash 9/9, full host ctest count), G5 and G6 after the fixes; update §6 in place.
 
-## 8. Landing state (rewritten in place; 2026-12-19 03:40 CET)
+## 8. Landing state (rewritten in place; 2026-12-19 04:10 CET)
 
 - Desk card `dem-impulse-point-land` signed A (2026-12-18T16:19Z), VERIFIED: land only after a
   quiet-machine GPU timing shows <= 2 %; otherwise do not land and come back.
@@ -214,10 +216,14 @@ CUDA/host difference were found sound. Three fixes before landing:
   12000 grid-SDF ellipsoids, 2.07M contacts/step, 4+4 runs per ordering, a222ffc vs bf8bdc4):**
   ref-first half: ref median 41.74, new 42.76 ms/step, **+2.45 %**; new-first half: ref 41.82,
   new 42.62, +1.92 %; all 8+8: +2.2 %. Run-to-run spread 0.5 ms. **MISS** (gate: <= 2 % in both).
-  The cost is real, about 0.9 ms/step, six times the 0.14 ms/step the nsys kernel split attributes
-  to the refinement kernels: the rest is not kernel time and is unexplained (candidates: a
-  device-to-host readback or fence per substep for the refined/kept counters, extra launches).
-- NOT landed. Next: find and remove the non-kernel cost, re-time in a new quiet slot, then land
-  under the same card only if <= 2 % in both orderings (the card is not executed yet).
+  The cost is real, about 0.9 ms/step. **Cause found (2026-12-19, §6 "G7 split"):** 0.14 ms/step is
+  the refinement's three kernels; the other ~0.75 ms is GPU kernel time in the CUDA-graph-replayed
+  overlap projection (invisible to the earlier nsys summary), which runs +0.29 iterations/substep
+  (2.5 ms each) on the new trajectory. Not an overhead (no readback, fence, allocation or broken
+  graph/fused path): it follows from the changed result, so it cannot be removed without changing
+  results. Over 12 independent start states: +0.15..0.20 iterations, expected +1.3..1.5 %.
+- NOT landed. Open for the orchestrator: the gate (<= 2 % on one start state) measures the
+  trajectory as much as the method; a like-for-like form is the 12-state mean or the cost at equal
+  iteration counts (+0.34 %). Quiet-slot confirmation: the 12-state campaign (one summary line).
 - After landing: write `executed` on the card; send the dem main sha to peclet-papers (re-runs T1)
   and peclet-health (baseline rescan if not done here); remove this worktree.
