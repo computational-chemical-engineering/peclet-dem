@@ -14,6 +14,7 @@
 #include <Kokkos_Core.hpp>
 #include <vector>
 
+#include "contact_point.hpp"          // ManifoldSeed
 #include "contact_preprocessing.hpp"  // ContactC, ManifoldC
 #include "integration.hpp"            // Domain, V3/V4/Vf/Vi
 #include "narrowphase.hpp"            // ShapeDesc, PlaneP
@@ -68,6 +69,7 @@ struct SplitStats {
   long long unfiredSplitContacts = 0, driftMigrations = 0;
   int mlHubAggregated = 0, velItersUsed = 0, posItersUsed = 0;
   int orphanClamps = 0;
+  int contactPointsRefined = 0, contactPointsKept = 0;
 };
 
 struct Particles {
@@ -469,6 +471,11 @@ struct Particles {
   // split_stats.orphanClamps, accumulated on the device by the owner apply (read by
   // Simulation::debugSplitStats, reset by the step entry points; no fence in the step).
   Kokkos::View<int, CpMem> orphanClampCount;
+  // split_stats contact_points_refined / contact_points_kept: the last g = 0 one-shot substep's
+  // grid-SDF manifolds whose contact point was refined / kept at the centroid (refinement in
+  // contact_point.hpp; read by Simulation::debugSplitStats). Lazy.
+  Kokkos::View<int[2], CpMem> contactPointCounts;
+  Kokkos::View<ManifoldSeed*, CpMem> manifoldSeeds;  // its per-manifold scratch, grow-only
   Kokkos::View<float* [3], CpMem>
       imageShift;  // demStep: posPred(image) - posPred(real) at generation
   // The velocity incremental colouring carries colours by pair key; after a substep coloured

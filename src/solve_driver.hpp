@@ -40,6 +40,7 @@
 #include <vector>
 
 #include "broadphase_arborx.hpp"
+#include "contact_point.hpp"
 #include "contact_preprocessing.hpp"
 #include "particles.hpp"
 #include "solve_copies.hpp"
@@ -758,6 +759,28 @@ struct VelocitySolveContext {
   bool stopsOn = true;
   float fusedOff = -1.0f;
 };
+
+/// The g = 0 one-shot's refined contact points (contact_point.hpp): every grid-SDF manifold of the
+/// solved range [0, nm) against the predicted pose the narrow phase detected with. Resets and
+/// fills the split_stats counters of this substep.
+inline void refineOneShotContactPoints(Particles& P, int nc, int nm) {
+  if (P.contactPointCounts.data() == nullptr)
+    P.contactPointCounts = Kokkos::View<int[2], CpMem>("peclet::dem::contactPointCounts");
+  if (static_cast<int>(P.manifoldSeeds.extent(0)) < nm)  // grow-only, 1.5x slack
+    P.manifoldSeeds = Kokkos::View<ManifoldSeed*, CpMem>(
+        Kokkos::view_alloc("peclet::dem::manifoldSeeds", Kokkos::WithoutInitializing),
+        static_cast<std::size_t>(nm) + nm / 2 + 64);
+  refineManifoldContactPoints(ContactSlots{P.contacts, P.contactSlot, nc}, P.manifolds, nm,
+                              ContactPointScene{.pos = P.posPred,
+                                                .quat = P.quatPred,
+                                                .shapes = P.contactShapes(),
+                                                .sdfGrid = P.sdfGrid,
+                                                .planes = P.planes,
+                                                .numPlanes = P.numPlanes,
+                                                .walls = P.walls,
+                                                .wallGrid = P.wallGrid},
+                              ContactPointScratch{P.manifoldSeeds, P.contactPointCounts});
+}
 
 /// The velocity-phase copies' fold, run in every iteration after the sweep (none without copies).
 inline void foldVelocityCopies(CpExec& space, Particles& P, const VelocitySolveContext& ctx) {
@@ -1825,6 +1848,12 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   // impulses up front -- a static pile's force network is re-established in ~one sweep. g = 0
   // keeps the original one-shot colored-GS path bit-identical (HCS, growth packing).
   const bool usePGS = usePersistPre && P.velocityUseGS;
+  // The g = 0 one-shot fires ONE impulse per manifold: give each grid-SDF manifold one refined
+  // contact point (the deepest point of the probe body's surface in its target) instead of the
+  // centroid of its active shell points (docs/impulse_contact_point.md; contact_point.hpp). The
+  // PGS path, friction and the per-contact position phase are untouched (D4).
+  if (P.velocityUseGS && !usePGS && P.velocityIterations > 0)
+    refineOneShotContactPoints(P, nc, nm);
   // Rank-level X (§1.4, WO-6): the g = 0 one-shot on a rank that exchanges, when the rank graph
   // has more than one colour (with one colour no two ranks are adjacent, so no body is split
   // across ranks and every contact fires).

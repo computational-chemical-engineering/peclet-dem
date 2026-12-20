@@ -229,6 +229,8 @@ NB_MODULE(_dem, m) {
             r["vel_iters_used"] = st.velItersUsed;
             r["pos_iters_used"] = st.posItersUsed;
             r["orphan_clamps"] = st.orphanClamps;
+            r["contact_points_refined"] = st.contactPointsRefined;
+            r["contact_points_kept"] = st.contactPointsKept;
             return r;
           },
           "Dict of the last substep's body copies (docs/contact_solve_framework.md §4.4): hub "
@@ -240,7 +242,10 @@ NB_MODULE(_dem, m) {
           "pos_iters_used: iterations of the last substep's main velocity and position loops "
           "(-1: a device-side loop, whose count is read back only with the C++ diagnostics "
           "switch debugIterationCounters); orphan_clamps: clamp hits of the distributed Poisson "
-          "orphan balance over the last step_mpi call (must stay 0).")
+          "orphan balance over the last step_mpi call (must stay 0); contact_points_refined / "
+          "contact_points_kept: grid-SDF manifolds of the last g = 0 one-shot substep whose "
+          "impulse point was refined to the deepest surface point / kept at the centroid of the "
+          "active shell points (docs/impulse_contact_point.md).")
       .def(
           "rest_orphan_stats", [](Diagnostics& d) { return d.s->restOrphanStats(); },
           "Poisson-restitution instrument: (sum, max, n_bodies>0) of the per-body orphaned event "

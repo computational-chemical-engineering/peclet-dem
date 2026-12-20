@@ -1120,6 +1120,12 @@ class Simulation : public ShapeRegistry {
     peclet::dem::SplitStats st = P_.splitStats;
     if (P_.orphanClampCount.data() != nullptr)  // device counter (§13.3): read on demand only
       Kokkos::deep_copy(st.orphanClamps, P_.orphanClampCount);
+    if (P_.contactPointCounts.data() != nullptr) {  // device counters: read on demand only
+      int c[2];
+      Kokkos::deep_copy(Kokkos::View<int[2], Kokkos::HostSpace>(c), P_.contactPointCounts);
+      st.contactPointsRefined = c[0];
+      st.contactPointsKept = c[1];
+    }
     return st;
   }
   float maxOverlap() {
