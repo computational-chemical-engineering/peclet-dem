@@ -233,3 +233,9 @@ CUDA/host difference were found sound. Three fixes before landing:
   baseline rescan (peclet-health offered to do it given the sha; `codehealth` is not on this PATH),
   umbrella: register entry + CHANGELOG entry (the changelog lives in the umbrella, dem has none) +
   dem pointer, pushed. Above 2 %: do not land, report to hub.
+- **G7 on 12 start states, quiet machine, 2026-12-20 01:00Z, job `ip_g7s`** (50 substeps per state per
+  build, alternating order, load average 2-3, other jobs frozen): wall +1.08 +- 0.31 % per substep
+  (ref 42.59 ms); position iterations +0.173 +- 0.079 per substep at 2.552 ms each; at equal
+  iterations +0.148 +- 0.021 ms = +0.35 %. **PASS** against the card's condition (mean <= 2 %).
+  The single-state gate of section 4 (G7) stays a recorded miss (+2.45 % / +1.92 %).
+- Landing under card `dem-impulse-point-cost` (A) follows this commit.
