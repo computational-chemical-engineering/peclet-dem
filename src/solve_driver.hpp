@@ -1221,8 +1221,9 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
   // whole column's momentum in one coarse impulse while every impulse stays symmetric.
   // Ballistic pairs (|vn0| > qsThr) never aggregate: an impactor keeps its fine-level,
   // momentum-conserving physics and its rebound. Coarse lambda shares the fine
-  // accumulator, so the force-network ledger stays consistent for next substep's warm
-  // start and the friction cone's Coulomb bound. See solver_multilevel.hpp. Distributed:
+  // accumulator, so crossing impulses enter the ledger; impulses internal to an aggregate
+  // do not (R-A4), and the next warm start is an initial guess, not a consistent state. See
+  // solver_multilevel.hpp. Distributed:
   // the hierarchy is built rank-locally over owned + ghost bodies (aggregates never cross
   // a rank boundary beyond the ghost band; the syncEvery refresh reconciles).
   const float qsThr = 8.0f * P.dt * gMagP;

@@ -166,9 +166,11 @@ scenarios; the first divergent quantity was always the ghost order, positions fo
 later). `mpi_halo.hpp` therefore unpacks ghost block g into `no + ghostSlot_(g)` (ascending source
 rank) and stably re-orders migrants by `MigratePack::srcRank`; np ≤ 2 are bit-identical to before,
 np 4/8 bitwise stable over 5 runs (OMP_NUM_THREADS=1). Any new receive path into the SoA must keep
-this. **Threads are a second, separate source:** the narrow phase appends contacts in thread order,
-so runs are bitwise reproducible only at `OMP_NUM_THREADS=1` (or Serial). Conservation does
-not depend on it (see below).
+this. **Threads are a second, separate source:** the narrow phase appends contacts in thread order, and
+so do the periodic ghost slots; the g = 0 friction sums and the thermostat's energy sum add in thread
+order. Sorting the contacts alone therefore does not restore reproducibility: runs are bitwise
+reproducible only at `OMP_NUM_THREADS=1` (or Serial; `docs/diagnosis_2026-12.md` §1). Conservation
+does not depend on it (see below).
 
 **Every contact is owned by exactly one rank, and ghost increments are reverse-accumulated**
 (2026-09-25, `docs/mpi_momentum_conservation.md`). `ContactOwnership` (`mpi_halo.hpp`):

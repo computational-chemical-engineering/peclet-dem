@@ -297,8 +297,11 @@ M converges much better where the rank faces dominate (strong scaling), and need
 - A vertex is a *state slot*, i.e. a copy. Hub copies (§4) bring every vertex to ≤ 32 edges, so
   every colour class writes each copy at most once.
 - The multilevel coarse colouring's vertices are aggregates. An edge with no free colour is left
-  uncoloured and skipped at that level. That is sound because the coarse cycle only accelerates:
-  the fine sweep defines the fixed point, and coarse sweeps are symmetric on groups.
+  uncoloured and skipped at that level. That is safe because coarse sweeps are
+  symmetric on groups, so momentum stays exact. The coarse cycle does not only accelerate, as this
+  note first said: once the pass runs, regions that had already converged are changed too
+  (`docs/diagnosis_2026-12.md` §3.4: at most 0.014 g dt in a bed at rest, 5-7 g dt from the converged
+  solution where grains move).
 
 ### 1.7 Single application point
 - The manifold path already uses the common midpoint

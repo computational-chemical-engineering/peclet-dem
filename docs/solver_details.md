@@ -300,8 +300,10 @@ limit $I_g^{-1} \to 0$; they lost angular momentum $(X_A - X_B) \times J$ per cr
 in this mode, and aggregation never crosses a periodic wrap (a periodic image never merges;
 crossing manifolds may still wrap). Ballistic pairs
 ($|v_{n0}| > $ the quasi-static threshold) never aggregate, so an impactor keeps its fine-level
-physics and its rebound; coarse $\lambda$ shares the fine accumulator so the ledger stays consistent
-for the next warm start and the Coulomb bound. Its stop criterion is the **quasi-static** residual
+physics and its rebound; coarse $\lambda$ shares the fine accumulator, so crossing impulses are kept for
+the next warm start; impulses internal to an aggregate are not recorded, so after a pass the ledger
+under-counts internal loads (and the Coulomb bound with them; measured, `docs/diagnosis_2026-12.md`
+§3). Its stop criterion is the **quasi-static** residual
 (fine corrections on contacts with $|v_{n0}| \le 4 v_{rest}$, plus every coarse correction): the
 full residual is dominated by ballistic contacts in flowing scenes, and gating on it burns the whole
 extra budget every substep (an over-convergence brake on discharge, measured −7 %).

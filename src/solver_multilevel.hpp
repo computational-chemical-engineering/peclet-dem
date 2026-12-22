@@ -22,14 +22,19 @@
 ///   cycle: per iteration, one fine colored-PGS smoothing sweep, then levels fine -> coarse:
 ///          restrict (V_g = sum m v / sum m, Omega_g = invI_g sum [m d x v + J w] -- the
 ///          M-orthogonal projection onto rigid motions), a few colored coarse PGS sweeps (rigid
-///          rows with the contact-point arms, e = 0, lambda >= 0 on the SHARED fine accumulator so
-///          the force-network ledger stays consistent for warm start + the friction cone's Coulomb
-///          bound), prolongate (the rigid motion v_i += dV + dOmega x d_i, w_i += dOmega). Every
-///          coarse impulse is the fine manifold's own, so P and L are exact (§2.6).
+///          rows with the contact-point arms, e = 0, lambda >= 0 on the SHARED fine accumulator,
+///          so a coarse impulse is recorded on the contact that carries it), prolongate (the rigid
+///          motion v_i += dV + dOmega x d_i, w_i += dOmega). Every coarse impulse is the fine
+///          manifold's own, so P and L are exact (§2.6). The impulses that move the other members
+///          of an aggregate rigidly are recorded nowhere: after a pass the ledger does not
+///          reproduce the velocities (R-A4; measured defect of order 100 % in landing beds,
+///          docs/diagnosis_2026-12.md §3), and inside aggregates the Coulomb bound is in general
+///          too low. The next warm start is therefore only an initial guess.
 ///
 /// The inequality constraint is respected on every level (Kornhuber-style truncation reduces to:
-/// only compressed/quasi-static contacts aggregate or restrict; lambda >= 0 projection is the
-/// same accumulator projection as the fine sweep). Friction stays fine-level only.
+/// only quasi-static contacts aggregate or restrict, whether or not they are compressed; the
+/// lambda >= 0 projection is the same accumulator projection as the fine sweep). Friction stays
+/// fine-level only.
 #ifndef DEM_SOLVER_MULTILEVEL_HPP
 #define DEM_SOLVER_MULTILEVEL_HPP
 
