@@ -10,16 +10,17 @@
 /// with phi_B the plane distance, the wall SDF or the other body's SDF (D2), and writes the
 /// manifold's sums so that the unchanged solver kernel sees a one-point manifold at (n_c, r_c).
 ///
-/// The iteration is a fixed-count projected descent: project onto phi_A = 0 along grad phi_A,
-/// step against y = P_t grad phi_B (P_t: projector onto A's tangent plane), whose zero is the
-/// first-order contact condition grad phi_A || -grad phi_B. The first step is a probe of one SDF
-/// grid spacing; later steps take a secant (Barzilai-Borwein) estimate of the tangential curvature
-/// along the previous step. A grid SDF's gradient is the central difference with a stencil of ONE
-/// GRID SPACING per axis (not the narrow phase's eps = 1e-4): on a trilinear field the small
-/// stencil returns the cell-wise constant slope, whose zero sits on a cell face (an O(h) error, and
-/// the secant diverges on it), while the h stencil cancels the interpolation error of a quadratic
-/// exactly (O(h^2)). Measured on the G3 ellipsoid: support-point error <= 0.21 mm with the h
-/// stencil, up to 125 mm with eps = 1e-4.
+/// The iteration is a projected descent of at most kContactPointSteps steps: project onto phi_A = 0
+/// along grad phi_A, step against y = P_t grad phi_B (P_t: projector onto A's tangent plane), whose
+/// zero is the first-order contact condition grad phi_A || -grad phi_B. The first step is a probe
+/// of one SDF grid spacing; later steps take a secant (Barzilai-Borwein) estimate of the tangential
+/// curvature along the previous step, and the iteration ends with the first secant step shorter
+/// than kContactPointStop grid spacings. A grid SDF's gradient is the central difference with a
+/// stencil of ONE GRID SPACING per axis (not the narrow phase's eps = 1e-4): on a trilinear field
+/// the small stencil returns the cell-wise constant slope, whose zero sits on a cell face (an O(h)
+/// error, and the secant diverges on it), while the h stencil cancels the interpolation error of a
+/// quadratic exactly (O(h^2)). Measured on the G3 ellipsoid: support-point error <= 0.21 mm with
+/// the h stencil, up to 125 mm with eps = 1e-4.
 ///
 /// The refined point is kept only when it is valid (finite; on A's surface; at least as deep as
 /// the deepest active shell point; within a bounded distance of the start; a measurably curved,
@@ -41,9 +42,14 @@
 
 namespace peclet::dem {
 
-/// Tangential steps of the refinement (one probe + secant steps). Measured on the G3 ellipsoid:
-/// 3 steps reach the grid floor (0.21 mm); 4 keep a margin for 2-D (anisotropic) offsets.
-inline constexpr int kContactPointSteps = 4;
+/// Most tangential steps of the refinement (one probe + secant steps). A surface with two different
+/// principal curvatures can need more than 4 (measured on ellipsoid impacts, 2026-12).
+inline constexpr int kContactPointSteps = 8;
+/// The refinement ends with the first secant step shorter than this many probe lengths (grid
+/// spacings). The stop is needed for correctness, not only for cost: past convergence the next
+/// secant is round-off, reads as "no curvature" (kContactPointFlat), and the converged point is
+/// lost.
+inline constexpr float kContactPointStop = 0.01f;
 
 /// Validity status of a refined contact point (0 = keep the refined point).
 enum ContactPointStatus : int {
@@ -198,17 +204,19 @@ KOKKOS_INLINE_FUNCTION ContactPoint finishContactPoint(const SdfBody& a, const C
   return r;
 }
 
-/// The deepest point of A's surface in target B near `x0` (file comment): kContactPointSteps
-/// projected tangential steps, the first a probe of length `sc.probeLen`, then secant steps.
-/// Returns kContactPointStationary when the start already satisfies the contact condition (|y|
-/// below 1e-4) and kContactPointFlat when a step measures no tangential curvature above
-/// `sc.minCurvature`; the caller applies the remaining validity tests (contactPointValid).
+/// The deepest point of A's surface in target B near `x0` (file comment): at most `maxSteps`
+/// projected tangential steps, the first a probe of length `sc.probeLen`, then secant steps until
+/// one is shorter than kContactPointStop * `sc.probeLen`. Returns kContactPointStationary when the
+/// start already satisfies the contact condition (|y| below 1e-4) and kContactPointFlat when a step
+/// measures no tangential curvature above `sc.minCurvature`; the caller applies the remaining
+/// validity tests (contactPointValid).
 KOKKOS_INLINE_FUNCTION ContactPoint refineContactPoint(const SdfBody& a, const ContactTarget& b,
                                                        F3 x0, const ContactPointScales& sc,
-                                                       const SdfPools& pools) {
+                                                       const SdfPools& pools,
+                                                       int maxSteps = kContactPointSteps) {
   ContactPoint r;
   F3 x = x0, xPrev{0, 0, 0}, yPrev{0, 0, 0};
-  for (int k = 0; k < kContactPointSteps; ++k) {
+  for (int k = 0; k < maxSteps; ++k) {
     if (!projectOntoSurface(a, x, pools.body))
       return r;
     const F3 gA = bodySdfGrad(a, x, pools.body), gB = targetSdfGrad(b, x, pools);
@@ -235,6 +243,8 @@ KOKKOS_INLINE_FUNCTION ContactPoint refineContactPoint(const SdfBody& a, const C
     xPrev = x;
     yPrev = y;
     x = sub3(x, scale3(y, alpha));
+    if (k > 0 && alpha * len3(y) < kContactPointStop * sc.probeLen)
+      break;
   }
   return finishContactPoint(a, b, x, pools);
 }

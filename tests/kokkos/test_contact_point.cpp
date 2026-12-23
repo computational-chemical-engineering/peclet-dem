@@ -18,6 +18,10 @@
 // 6. One case per rejection branch, each asserting the status and the counters (0 refined,
 //    1 kept): extent (two far-apart patches), depth (a shallower refined point), shift (a start
 //    far from the deepest point), flat (the tilted box); the surface test on contactPointStatus.
+// 7. The step limit: a grid-SDF sphere and the ellipsoid of case 1 stay refined, within hMin / 16
+// of
+//    the support point, for every limit from the shipped one to 32 (a converged point is never
+//    lost).
 // Runs on whatever backend Kokkos was built for.
 #include <algorithm>
 #include <cmath>
@@ -246,6 +250,50 @@ F3 inertiaTimes(F4 q, F3 I, F3 w) {
 
 }  // namespace
 
+// Case 7: refine `shape` (semi-axes `ax`, tilted about y) against the plane z = 0 from displaced
+// starts, with every step limit from kContactPointSteps to 32. Returns the number of failures.
+int checkStepLimits(const char* what, const ShapeDesc& shape, const float* ax, float h,
+                    GridView grid) {
+  const F3 pos{0.1f, -0.2f, 1.0f};
+  const int nTilt = 9, nOff = 4, nLimit = 33 - kContactPointSteps, nStart = nTilt * nOff;
+  const float offs[nOff][2] = {{0.03f, 0}, {-0.03f, 0}, {0.02f, 0.02f}, {0.005f, -0.03f}};
+  Kokkos::View<F3*, Kokkos::HostSpace> support("support", nStart), starts("starts", nStart);
+  for (int c = 0; c < nStart; ++c) {
+    const F3 dl = invRotateVector(tiltY(10.0f * (c / nOff)), F3{0, 0, -1});
+    const F3 Md{ax[0] * ax[0] * dl.x, ax[1] * ax[1] * dl.y, ax[2] * ax[2] * dl.z};
+    const F3 xl = scale3(Md, 1.0f / std::sqrt(dot3(dl, Md)));
+    support(c) = add3(pos, rotateVector(tiltY(10.0f * (c / nOff)), xl));
+    starts(c) = add3(support(c), F3{offs[c % nOff][0], offs[c % nOff][1], 1e-3f});
+  }
+  const auto supportDev = Kokkos::create_mirror_view_and_copy(CpMem(), support);
+  const auto startsDev = Kokkos::create_mirror_view_and_copy(CpMem(), starts);
+  int lost = 0;
+  float worst = 0.0f;
+  Kokkos::parallel_reduce(
+      "test_cpt_step_limit", Kokkos::RangePolicy<CpExec>(0, nStart * nLimit),
+      KOKKOS_LAMBDA(int i, int& nLost, float& maxErr) {
+        const int c = i % nStart;
+        const SdfBody a{pos, tiltY(10.0f * (c / nOff)), 1.0f, shape};
+        ContactTarget b;
+        b.kind = ContactTarget::kPlane;
+        b.plane = PlaneP{F3{0, 0, 0}, F3{0, 0, 1}};
+        const ContactPoint r =
+            refineContactPoint(a, b, startsDev(c), ContactPointScales{h, 0.01f},
+                               SdfPools{grid, grid}, kContactPointSteps + i / nStart);
+        if (r.status != kContactPointRefined)
+          ++nLost;
+        else
+          maxErr = Kokkos::fmax(maxErr, len3(sub3(r.x, supportDev(c))));
+      },
+      lost, Kokkos::Max<float>(worst));
+  std::printf("step limits %d..32, %s: %d of %d points lost, max error %.3f mm\n",
+              kContactPointSteps, what, lost, nStart * nLimit, 1e3f * worst);
+  if (lost == 0 && worst <= h / 16.0f)
+    return 0;
+  std::printf("FAIL step limits, %s\n", what);
+  return 1;
+}
+
 int main(int argc, char** argv) {
   Kokkos::initialize(argc, argv);
   int fails = 0;
@@ -315,6 +363,17 @@ int main(int argc, char** argv) {
         "ellipsoid: max |x_c - x_support| = %.3f mm over %d cases (grid spacing %.1f-%.1f "
         "mm)\n",
         1e3f * worst, nCase, 1e3f * hMin, 1e3f * hMax);
+
+    // --- 7. larger step limits, on the ellipsoid and on a sphere sampled on a grid SDF.
+    fails += checkStepLimits("ellipsoid", dEll, kAxes, hMin, g);
+    {
+      const float r3[3] = {0.5f, 0.5f, 0.5f};
+      const HostGrid sph = makeGrid(r3, 64, false);
+      Kokkos::View<float*, CpMem> sphGrid("sphGrid", sph.v.size());
+      Kokkos::deep_copy(sphGrid,
+                        Kokkos::View<const float*, Kokkos::HostSpace>(sph.v.data(), sph.v.size()));
+      fails += checkStepLimits("sphere", gridShape(sph, 0, 0.5f), r3, sph.spacing[0], sphGrid);
+    }
 
     // --- 2. box face down (exactly, and tilted 0.3 deg): no refined point.
     Kokkos::View<int[2], CpMem> boxStatus("boxStatus");
