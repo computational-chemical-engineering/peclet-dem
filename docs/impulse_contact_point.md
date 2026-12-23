@@ -121,8 +121,12 @@ evidence instead of choosing another design.
   phase keeps its eps = 1e-4). Measured on the G3 ellipsoid (96^3 grid): support-point error
   <= 0.21 mm in 3 steps with the h stencil; up to 125 mm (secant diverges on the cell-wise constant
   slope) with eps = 1e-4. On a trilinear field the h stencil is exact for a quadratic.
-- **4 tangential steps** (probe of one grid spacing, then Barzilai-Borwein secant steps); 3 already
-  reach the grid floor. Status: stationary start (|P_t n_B| < 1e-4) keeps the centroid; a secant
+- **At most 8 tangential steps, ended by a convergence stop** (probe of one grid spacing, then
+  Barzilai-Borwein secant steps; stop at the first secant step below 0.01 grid spacings). Until
+  2026-12-23 this was a fixed 4 steps. Four are enough when one curvature dominates; with two
+  different principal curvatures 4 of 1001 ellipsoid impacts missed their restitution limit. A fixed
+  8 without the stop is worse (149 of 1001): past convergence the secant is round-off, reads as flat,
+  and the converged point is lost. With the stop, 0 of 1001. Status: stationary start (|P_t n_B| < 1e-4) keeps the centroid; a secant
   curvature below 0.01 / (bounding radius) counts as "deepest point not unique" (flat) and keeps it.
 - **Validity bounds:** |phi_A(x_c)| <= h/4; phi_B(x_c) <= min active dist + h/4; |x_c - start| <=
   2 (active-set bbox diagonal + shell spacing estimate R_b sqrt(4 pi / N)). Before refining (review
