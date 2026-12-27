@@ -14,8 +14,11 @@
 #  - PYTHONPATH needs a core Python build providing peclet.halo; without it the 12 python_mpi_* tests
 #    print "***Skipped" and ctest still exits 0, and state_hash drops its MPI cases.
 #  - nvcc from /usr/local/cuda (13.5).
-#  - clang-tidy (clang 19) cannot find GCC's omp.h; it is added with -isystem. Five clang-diagnostic
-#    errors inside GCC's omp.h remain (a GCC-only attribute form); they are identical on both sides.
+#  - clang-tidy (clang 19) cannot find GCC's omp.h; its directory is added with -idirafter (with -isystem GCC's
+#    intrinsic headers would go ahead of clang's own and fail to parse). clang cannot parse the
+#    `__malloc__(fn, n)` attribute form in that omp.h: 5 errors per TU, and a TU with errors gets no
+#    clang-analyzer pass. `-D__malloc__(...)=` removes them. clang-tidy takes HeaderFilterRegex from the
+#    .clang-tidy of its working directory, hence the cd.
 schema = 1
 
 # Ratchet scope (WO-23, 2026-11-20): every first-party C++ and Python source except tests, build trees,
@@ -150,5 +153,5 @@ cmd = '''cmake -S {repo} -B {repo}/build_health_tidy -DCMAKE_BUILD_TYPE=Release 
   -DCMAKE_PREFIX_PATH=$PECLET_SUITE/extern/install/host-openmp \
   "-DFETCHCONTENT_SOURCE_DIR_PECLET_SIB_PECLET-CORE=$PECLET_SUITE/core" -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
   -DPECLET_DEM_MPI=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON >/dev/null \
-  && ${CLANG_TIDY:-/usr/bin/clang-tidy} -p {repo}/build_health_tidy --quiet \
-     "--extra-arg=-isystem$(dirname "$(gcc -print-file-name=include/omp.h)")" {repo}/src/dem_bindings.cpp'''
+  && cd {repo} && ${CLANG_TIDY:-/usr/bin/clang-tidy} -p {repo}/build_health_tidy --quiet \
+     "--extra-arg=-idirafter$(dirname "$(gcc -print-file-name=include/omp.h)")" '--extra-arg=-D__malloc__(...)=' {repo}/src/dem_bindings.cpp'''
