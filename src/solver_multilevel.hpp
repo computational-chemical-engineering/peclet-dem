@@ -13,8 +13,9 @@
 /// impulse stays symmetric (exact momentum conservation; the floor/walls are the only sink).
 ///
 /// Structure per trigger (residual above the resting threshold after the main sweeps):
-///   build: L levels of matching (ballistic pairs |vn0| > qsThr, walls and periodic images never
-///          merge; stop when matching stalls or the group count is small), per-level group masses,
+///   build: L levels of matching (ballistic pairs |vn0| > qsThr |Nsum|, walls and periodic images
+///          never merge; stop when matching stalls or the group count is small), per-level group
+///          masses,
 ///          the rigid geometry (centre of mass, inertia, docs/contact_physics_followups.md §2.3),
 ///          and a per-level
 ///          graph coloring of the crossing manifolds (6 bits/level packed into one word per
@@ -134,7 +135,8 @@ inline constexpr int kGateCone = 2;
 inline constexpr int kGateSlip = 4;
 
 /// Coarse-eligibility of a manifold: active + base-coloured (non-dup) + quasi-static approach
-/// (|vn0| <= qsThr: a ballistic pair is never aggregated, so an impactor keeps its fine-level
+/// (|vn0| <= qsThr |Nsum|, i.e. the physical normal speed: vn0 is summed over the manifold's
+/// points; a ballistic pair is never aggregated, so an impactor keeps its fine-level
 /// momentum-conserving physics), plus the gates selected in gateMask.
 KOKKOS_INLINE_FUNCTION bool eligible(const ManifoldC& m, int idx,
                                      Kokkos::View<const int*, CpMem> mColor,
@@ -147,7 +149,8 @@ KOKKOS_INLINE_FUNCTION bool eligible(const ManifoldC& m, int idx,
     return false;
   if ((gateMask & kGatePersistent) && persistent(idx) == 0)
     return false;
-  if (Kokkos::fabs(vn0(idx)) > qsThr)
+  const F3 Nsum{m.normal_sum.x, m.normal_sum.y, m.normal_sum.z};
+  if (Kokkos::fabs(vn0(idx)) > qsThr * Kokkos::sqrt(dot3(Nsum, Nsum)))
     return false;  // ballistic pair: never aggregated (rebound stays fine + symmetric)
   if (gateMask & kGateSlip) {
     // Slip threshold = qsThr. Measured trade-off: a pour-settling bed's load-bearing contacts

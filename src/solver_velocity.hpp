@@ -566,6 +566,9 @@ inline int colorManifoldsIncremental(Kokkos::View<const ManifoldC*, CpMem> manif
 
 /// Pre-solve approach velocity per manifold (the restitution bias), measured BEFORE the warm-start
 /// application. Same kinematics as the sweep kernel. Reads `pred` (velPred, angVelPred).
+/// vn0 = v . Nsum is summed over the manifold's points: |Nsum| (about n for n parallel points)
+/// times the physical normal speed, so a comparison with a speed needs that factor. vt0 is a
+/// physical velocity.
 inline void computeVn0(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
                        const BodyPred& pred, Kokkos::View<const int*, CpMem> realIdx,
                        float growthRate, Kokkos::View<float*, CpMem> vn0,
@@ -892,8 +895,11 @@ inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
         // relative normal speed exceeds the quasi-static scale (a few substeps of free fall)
         // is shock-loaded or shearing and must stay momentum-conserving. Without this, a fast
         // impactor meets an infinite-mass bed (measured: a 5 m/s ball stops at the surface of a
-        // 25k bed) and flowing regions over-resist (silo discharge -24%).
-        if (Kokkos::fabs(vn0(idx)) > approachThr)
+        // 25k bed) and flowing regions over-resist (silo discharge -24%). vn0 is v . Nsum, summed
+        // over the manifold's points, so the threshold speed is scaled by |Nsum|: the speed of the
+        // contact decides, not the number of its points.
+        const F3 Nsum{m.normal_sum.x, m.normal_sum.y, m.normal_sum.z};
+        if (Kokkos::fabs(vn0(idx)) > approachThr * Kokkos::sqrt(dot3(Nsum, Nsum)))
           return;
         const int realA = realIdx(m.bodyA), realB = realIdx(m.bodyB);
         if (dedupTwins && realA > realB)

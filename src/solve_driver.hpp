@@ -1228,7 +1228,7 @@ inline void stabilizeMultilevel(Particles& P, int nm, int nBodies, const Hooks& 
   // boundaries are re-solved with the AGGREGATE masses -- the supported chain's genuinely
   // huge inertia plays the role the held lower side faked, so a wall contact drains a
   // whole column's momentum in one coarse impulse while every impulse stays symmetric.
-  // Ballistic pairs (|vn0| > qsThr) never aggregate: an impactor keeps its fine-level,
+  // Ballistic pairs (|vn0| > qsThr |Nsum|) never aggregate: an impactor keeps its fine-level,
   // momentum-conserving physics and its rebound. Coarse lambda shares the fine
   // accumulator, so crossing impulses enter the ledger; impulses internal to an aggregate
   // do not (R-A4), and the next warm start is an initial guess, not a consistent state. See
