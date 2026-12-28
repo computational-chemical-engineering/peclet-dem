@@ -253,17 +253,26 @@ inline void demStep(Particles& P) {
     P.invMass = P.invMassEff;
   }
 
-  // Full modern velocity + position solve (warm-started colored PGS, gravity statics /
-  // stabilization, friction, colored-GS overlap projection) — shared with the distributed step.
-  demSolveContacts(P, nc, nm, P.numReal, P.realIndices, SoloSolveHooks{});
-
-  if (sleepStep) {
+  // The real inverse mass comes back for the commit and the next step, also after an exception.
+  const auto restoreInvMass = [&] {
+    if (!sleepStep)
+      return;
     // Hub copies may have grown the SoA inside the solve (ensureCapacity): keep the restored view
     // capacity-sized.
     if (static_cast<int>(savedInvMass.extent(0)) < P.capacity)
       Kokkos::resize(savedInvMass, P.capacity);
-    P.invMass = savedInvMass;  // restore the real inverse mass for the commit / next step
+    P.invMass = savedInvMass;
+  };
+
+  // Full modern velocity + position solve (warm-started colored PGS, gravity statics /
+  // stabilization, friction, colored-GS overlap projection) — shared with the distributed step.
+  try {
+    demSolveContacts(P, nc, nm, P.numReal, P.realIndices, SoloSolveHooks{});
+  } catch (...) {
+    restoreInvMass();
+    throw;
   }
+  restoreInvMass();
   finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   // Sleep detection: a grounded body whose motion stayed below the resting floor for K substeps
