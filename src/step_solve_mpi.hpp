@@ -232,6 +232,18 @@ inline double mpiXpbdBand(const Particles& P, ParticleHalo& halo, double rcut,
                             (halo.verletSkin() > 0.0f ? 0.0 : static_cast<double>(v.dMax)));
 }
 
+/// applyThermostat's `totals` over the ranks of `comm`. A named type: a lambda cannot be a template
+/// argument of a function that launches a CUDA kernel.
+struct AllRanksTotals {
+  MPI_Comm comm;
+  void operator()(KE2& energy, double& count) const {
+    double sums[3] = {energy.t, energy.r, count};
+    MPI_Allreduce(MPI_IN_PLACE, sums, 3, MPI_DOUBLE, MPI_SUM, comm);
+    energy = KE2{sums[0], sums[1]};
+    count = sums[2];
+  }
+};
+
 /// One distributed XPBD DEM substep. The periodic ghost generation of the single-rank step is
 /// replaced by a cross-rank gather (halo.gather, ghosts carrying REAL mass + the owner's gid /
 /// material / grounded level), then the FULL modern solve sequence runs through demSolveContacts
@@ -340,7 +352,7 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
 
   if (P.thermostatTau > 0.0f && P.dt > 0.0f)
     applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
-                    P.dt);
+                    P.dt, AllRanksTotals{halo.comm()});
 
   P.numParticles = P.numReal;  // restore owned-only active count for getters
 }

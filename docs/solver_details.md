@@ -418,7 +418,8 @@ without waking anything; waking is then a physics decision — a fast approachin
 in the contact set, a moving wall, and optionally `wake_on_lost_contact`.
 
 **Berendsen thermostat** (`applyThermostat`): with `thermostat_tau > 0` the linear and
-angular velocities are rescaled at the end of the step (the packing-annealing protocol uses it).
+angular velocities are rescaled at the end of the step (the packing-annealing protocol uses it). The
+temperature is that of all bodies, on all ranks.
 
 ---
 

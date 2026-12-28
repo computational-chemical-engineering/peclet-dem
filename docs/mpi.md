@@ -47,11 +47,11 @@ particles of their own rank, so after `init_mpi` on more than one rank they rais
 (on one rank they are allowed and unchanged). `relax` has no distributed counterpart: relax a packing
 on one rank before `init_mpi`. Island sleeping (`set_sleeping`, on by default) is not part of the
 distributed step; the first `step_mpi` of a simulation with gravity and sleeping on says so in one
-warning on rank 0 (`set_sleeping(False)` silences it). Two things differ from one rank without an
-error or a message:
-`compute_overlaps()` measures this rank's own particles only, so a pair across a rank face is not
-counted, and the thermostat (`set_thermostat`) scales each rank's particles by that rank's own
-temperature.
+warning on rank 0 (`set_sleeping(False)` silences it). The thermostat (`set_thermostat`; the same
+arguments on every rank) uses the temperature of the whole system: kinetic energies and particle
+counts are summed over the ranks in every substep. One thing differs from one rank without an error
+or a message: `compute_overlaps()` measures this rank's own particles only, so a pair across a rank
+face is not counted.
 
 ### Implementation
 - `src/mpi_halo.hpp` (`ParticleHalo`) — a thin wrapper over core's

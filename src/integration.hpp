@@ -247,6 +247,7 @@ inline void finalCommit(int n, const BodyState& bodies, const BodyPred& pred, Do
 /// scaling factors, and rescale linear/angular velocities. Port of compute_energy_reduction_kernel
 /// + apply_berendsen_thermostat_kernel (the scaling factors are computed on the host from the
 /// reduced energies rather than in a shared-memory kernel — same result, simpler/portable).
+/// Deterministic: no random numbers.
 struct KE2 {
   double t = 0.0, r = 0.0;
   KOKKOS_INLINE_FUNCTION KE2& operator+=(const KE2& o) {
@@ -255,9 +256,16 @@ struct KE2 {
     return *this;
   }
 };
+/// The whole system's energies and body count from this rank's (one rank: they are the same).
+struct SingleRankTotals {
+  void operator()(KE2&, double&) const {}
+};
 /// Reads `bodies` (vel, invMass, angVel, invInertia, quat); rescales vel and angVel in place.
+/// `totals(energies, count)` turns this rank's sums over its owned bodies into the sums over all
+/// ranks, so that every rank applies the factors of the one common temperature.
+template <class Totals = SingleRankTotals>
 inline void applyThermostat(int numReal, const BodyState& bodies, double kB, double tau,
-                            double Ttarget, float dt) {
+                            double Ttarget, float dt, const Totals& totals = {}) {
   const V3 vel = bodies.vel, angVel = bodies.angVel, invInertia = bodies.invInertia;
   const Vf invMass = bodies.invMass;
   const V4 quat = bodies.quat;
@@ -281,7 +289,9 @@ inline void applyThermostat(int numReal, const BodyState& bodies, double kB, dou
       },
       sum);
 
-  const double ndof = 3.0 * numReal;
+  double count = numReal;
+  totals(sum, count);
+  const double ndof = 3.0 * count;
   auto lambda = [&](double ke) {
     if (ndof <= 0 || kB <= 0)
       return 1.0f;
