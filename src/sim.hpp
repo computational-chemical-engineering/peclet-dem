@@ -371,7 +371,8 @@ class Simulation : public ShapeRegistry {
     demStepHertz(P_, P_.dt, substeps, skin_frac);
   }
   void setGlobalScale(float s) {
-    P_.wakeRequested = P_.wakeRequested || s != P_.globalScale;
+    if (s != P_.globalScale)
+      radiiChanged();
     P_.globalScale = s;
     P_.skin = 0.1f * s;
   }
@@ -642,7 +643,8 @@ class Simulation : public ShapeRegistry {
   // per-particle scales (growth target): flat [n]. scale starts at target (growth factor applies in
   // step).
   void setScales(const std::vector<float>& s) {
-    P_.wakeRequested = assignBodies(P_.targetScale, s) || P_.wakeRequested;
+    if (assignBodies(P_.targetScale, s))
+      radiiChanged();
     Kokkos::deep_copy(P_.scale, P_.targetScale);
   }
   void setVelocities(const std::vector<float>& v) {
@@ -741,7 +743,8 @@ class Simulation : public ShapeRegistry {
     P_.growthRate = rate;
     if (P_.growthFactor > 0.0f)
       updateGrowthScales(P_.numReal, P_.scale, P_.targetScale, P_.growthFactor);
-    P_.wakeRequested = P_.wakeRequested || P_.growthFactor != before;
+    if (P_.growthFactor != before)
+      radiiChanged();
   }
   float growthFactor() const { return P_.growthFactor; }
   float getGrowthRate() const { return P_.growthRate; }
@@ -1248,6 +1251,15 @@ class Simulation : public ShapeRegistry {
     if (changed)
       Kokkos::deep_copy(view, h);
     return changed;
+  }
+  /// New sizes: a sleeper may touch something new or lose its support, and the pair lists kept
+  /// between steps (set_verlet_skin, step_hertz) were searched with the old radii. The skin allows
+  /// for the growth of the largest body only. The shear springs of step_hertz carry over.
+  void radiiChanged() {
+    P_.wakeRequested = true;
+    P_.impNumPairs = -1;
+    hertzCommitHistory(P_);
+    P_.hertzNumPairs = -1;
   }
   /// Every domain setter ends here: a sleeper may rest on the periodic image of a grain, so a new
   /// box or new periodicity wakes the bed.

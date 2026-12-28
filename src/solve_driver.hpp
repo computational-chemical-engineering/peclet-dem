@@ -110,7 +110,9 @@ inline void fillWorldRadii(Vf scale, Vf rad, float gs, float bR, int n) {
 /// an oscillating count doesn't realloc every step) and re-run once so no candidate pair is
 /// silently dropped, then clamp defensively so the returned count is ALWAYS ≤ the buffer extent —
 /// the narrowphase can never walk off the end regardless.
+/// The search replaces the list of the Verlet skin (impNumPairs), which shares the buffer.
 inline int findCollisionsGrow(Particles& P, float margin) {
+  P.impNumPairs = -1;
   const float boxCap = std::max(std::max(P.domain.size.x, P.domain.size.y), P.domain.size.z);
   int np = findCollisionsArborX(P.posPred, P.crad(), P.numParticles, P.numReal, margin, P.pairs,
                                 P.pairCount, boxCap);
@@ -122,6 +124,13 @@ inline int findCollisionsGrow(Particles& P, float margin) {
                               P.pairCount, boxCap);
   }
   return std::min(np, static_cast<int>(P.pairs.extent(0)));
+}
+
+/// An impulse step ends the list of step_hertz: it searches into the same buffer, and it moves the
+/// bodies without the shear springs that belong to the list.
+inline void dropHertzList(Particles& P) {
+  P.hertzNumPairs = -1;
+  P.hertzPrevCount = 0;
 }
 
 /// Verlet-cached impulse broadphase (single-GPU, non-periodic). Reuse the last ArborX candidate

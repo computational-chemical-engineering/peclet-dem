@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <Kokkos_Core.hpp>
+#include <utility>
 
 #include "contact_preprocessing.hpp"
 #include "integration.hpp"
@@ -160,6 +161,7 @@ inline void demStep(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
 
+  dropHertzList(P);
   beginSleepStep(P);
   predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
                   P.extForce, P.extTorque);
@@ -308,10 +310,20 @@ inline float computeOverlaps(Particles& P) {
                  P.realIndices, P.topGhost, P.gid, P.materialId);
   P.numParticles = readInt(P.topGhost);
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numParticles);
+  // The steps may keep their pair list (set_verlet_skin, step_hertz). The probe must not touch it:
+  // it searches into a buffer of its own then.
+  const int keptPairs = P.impNumPairs;
+  const bool listKept = keptPairs >= 0 || P.hertzNumPairs >= 0;
+  if (listKept)
+    std::swap(P.pairs, P.probePairs);
   const int np = findCollisionsGrow(P, margin);
   Kokkos::deep_copy(space, P.contactCount, 0);
   Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
   (void)narrowPhaseGrow(P, np, margin);
+  if (listKept) {
+    std::swap(P.pairs, P.probePairs);
+    P.impNumPairs = keptPairs;
+  }
   P.numParticles = P.numReal;
   float h;
   Kokkos::deep_copy(h, P.maxOverlap);

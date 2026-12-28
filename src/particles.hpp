@@ -129,7 +129,8 @@ struct Particles {
   }
 
   // --- collision/contact/manifold buffers ---
-  Kokkos::View<int* [2], CpMem> pairs;        // broadphase candidates (maxPairs)
+  Kokkos::View<int* [2], CpMem> pairs;        // broadphase candidates
+  Kokkos::View<int* [2], CpMem> probePairs;   // the overlap probe's, while a step keeps `pairs`
   Kokkos::View<ContactC*, CpMem> contacts;    // narrowphase output (maxContacts)
   Kokkos::View<ManifoldC*, CpMem> manifolds;  // reduction output (maxContacts)
   // Graph-colouring scratch for the single-GPU colored Gauss–Seidel velocity solve: per-manifold
