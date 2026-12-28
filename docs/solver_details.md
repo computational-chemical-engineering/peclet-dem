@@ -299,12 +299,18 @@ limit $I_g^{-1} \to 0$; they lost angular momentum $(X_A - X_B) \times J$ per cr
 (`hub_ml` dLvel 3.0e-3). Named consequences: frictionless sphere spins couple to aggregate rotation
 in this mode, and aggregation never crosses a periodic wrap (a periodic image never merges;
 crossing manifolds may still wrap). Ballistic pairs
-($|v_{n0}| > $ the quasi-static threshold) never aggregate, so an impactor keeps its fine-level
-physics and its rebound; coarse $\lambda$ shares the fine accumulator, so crossing impulses are kept for
-the next warm start; impulses internal to an aggregate are not recorded, so after a pass the ledger
-under-counts internal loads (and the Coulomb bound with them; measured, `docs/diagnosis_2026-12.md`
-§3). Its stop criterion is the **quasi-static** residual
-(fine corrections on contacts with $|v_{n0}| \le 4 v_{rest}$, plus every coarse correction): the
+(pre-solve normal speed above $8 g\,\Delta t$) never aggregate, so an impactor keeps its fine-level
+physics and its rebound; the same test keeps a pair symmetric in the `'onesided'` pass. The stored
+`vn0` is $v \cdot \sum_k n_k$ over the manifold's points, so both tests read
+$|v_{n0}| > 8 g\,\Delta t\,|\sum_k n_k|$: the decision does not depend on how many points a face
+contact has. A sphere in an edge or a corner of walls has one manifold with two or three normals; if it
+approaches only one of these walls, its limit is 1.41 or 1.22 times higher
+(`docs/gate_multipoint_2026-12.md`). Coarse $\lambda$ shares the fine accumulator, so
+crossing impulses are kept for the next warm start; impulses internal to an aggregate are not
+recorded, so after a pass the ledger under-counts internal loads (and the Coulomb bound with them;
+measured, `docs/diagnosis_2026-12.md` §3). Its stop criterion is the **quasi-static** residual
+(fine corrections on contacts with $|v_{n0}| \le 4 v_{rest}\,|\sum_k n_k|$, plus every coarse
+correction): the
 full residual is dominated by ballistic contacts in flowing scenes, and gating on it burns the whole
 extra budget every substep (an over-convergence brake on discharge, measured −7 %).
 
