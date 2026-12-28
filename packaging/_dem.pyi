@@ -70,7 +70,7 @@ class Diagnostics:
 
     def split_stats(self) -> dict:
         """
-        Dict of the last substep's body copies (docs/contact_solve_framework.md §4.4): hub copy slots per phase, light hubs (hub mass < 10x its partners' mean), bodies solved through more than one slot per phase (hubs; periodic images in the single-rank position phase), and (0 until implemented) unfired split contacts and drift migrations; ml_hub_aggregated: split velocity vertices in a multi-member level-1 multilevel group (max over the last step call's substeps); vel_iters_used / pos_iters_used: iterations of the last substep's main velocity and position loops (-1: a device-side loop, whose count is read back only with the C++ diagnostics switch debugIterationCounters); orphan_clamps: clamp hits of the distributed Poisson orphan balance over the last step_mpi call (must stay 0).
+        Dict of the last substep's body copies (docs/contact_solve_framework.md §4.4): hub copy slots per phase, light hubs (hub mass < 10x its partners' mean), bodies solved through more than one slot per phase (hubs; periodic images in the single-rank position phase), and (0 until implemented) unfired split contacts and drift migrations; ml_hub_aggregated: split velocity vertices in a multi-member level-1 multilevel group (max over the last step call's substeps); vel_iters_used / pos_iters_used: iterations of the last substep's main velocity and position loops (-1: a device-side loop, whose count is read back only with the C++ diagnostics switch debugIterationCounters); orphan_clamps: clamp hits of the distributed Poisson orphan balance over the last step_mpi call (must stay 0); contact_points_refined / contact_points_kept: grid-SDF manifolds of the last g = 0 one-shot substep whose impulse point was refined to the deepest surface point / kept at the centroid of the active shell points (docs/impulse_contact_point.md).
         """
 
     def rest_orphan_stats(self) -> tuple[float, float, int]:
@@ -453,19 +453,23 @@ class Simulation:
 
     def get_sdf_grid(self, resolution: tuple[int, int, int]) -> NDArray[numpy.float32]:
         """
-        Reconstruct the packed-bed SDF (negative inside solid) over the domain on an (rx, ry, rz) grid; returns an (rx, ry, rz) array indexed [x, y, z].
+        Reconstruct the packed-bed SDF (negative inside solid) over the domain on an (rx, ry, rz) grid; returns an (rx, ry, rz) array indexed [x, y, z]. The samples are at the cell centres: sample i of an axis lies at origin + (i + 1/2) * extent / resolution.
         """
 
     def export_sdf(self, filename: str, resolution: tuple[int, int, int]) -> None:
         """
-        Reconstruct and write the packed-bed SDF on an (rx, ry, rz) grid to a VTI file.
+        Reconstruct the packed-bed SDF of get_sdf_grid and write it to a VTI file: point data whose points are the cell centres (origin = domain corner + spacing / 2, spacing = extent / resolution).
         """
 
     def write_vtp(self, filename: str) -> None:
-        """Write particle state to a VTP file (ParaView/Ovito)."""
+        """
+        Write particle state to a VTP file (ParaView/Ovito): position, Radius (the bounding radius of the grain's own shape x its scale), ShapeId (the index add_shape returned) and Velocity.
+        """
 
     def export_lammps(self, filename: str, step: int) -> None:
-        """Export particle state to a LAMMPS dump file."""
+        """
+        Export particle state to a LAMMPS dump file: type = shape index + 1, radius = the bounding radius of the grain's own shape x its scale, and one boundary flag per axis.
+        """
 
     def set_sleeping(self, enabled: bool, threshold_scale: float = 2.0, consecutive: int = 64, wake_scale: float = 40.0, wake_on_lost_contact: bool = False, immovable_frac: float = 0.009999999776482582) -> None:
         """

@@ -7,6 +7,7 @@
 #define DEM_IO_HPP
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
@@ -17,13 +18,15 @@
 namespace peclet::dem {
 
 // LAMMPS "dump custom" (Ovito): id type x y z radius vx vy vz qw qx qy qz.
-// pos/vel are flat [n*3]; quat is flat [n*4] in (x,y,z,w) order; radii is [n]. Bounds: explicit box
+// pos/vel are flat [n*3]; quat is flat [n*4] in (x,y,z,w) order; radii is [n]; types is [n],
+// counting from 1 (empty: every row is type 1). periodic: one flag per axis. Bounds: explicit box
 // if provided, else computed from the particle AABBs + a 5% margin (matches
 // io/Exporter.cpp::compute_bounds).
 inline void writeLammpsDump(const std::string& filename, int step, const std::vector<float>& pos,
                             const std::vector<float>& vel, const std::vector<float>& quat,
                             const std::vector<float>& radii, const float* boxMin,
-                            const float* boxMax, bool pbcEnabled) {
+                            const float* boxMax, const std::array<bool, 3>& periodic,
+                            const std::vector<int>& types = {}) {
   const std::size_t n = pos.size() / 3;
   float bmin[3], bmax[3];
   if (boxMin && boxMax) {
@@ -58,7 +61,10 @@ inline void writeLammpsDump(const std::string& filename, int step, const std::ve
     throw std::runtime_error("Could not open file for writing: " + filename);
   file << "ITEM: TIMESTEP\n" << step << "\n";
   file << "ITEM: NUMBER OF ATOMS\n" << n << "\n";
-  file << "ITEM: BOX BOUNDS " << (pbcEnabled ? "pp pp pp" : "ff ff ff") << "\n";
+  file << "ITEM: BOX BOUNDS";
+  for (const bool p : periodic)
+    file << (p ? " pp" : " ff");
+  file << "\n";
   for (int d = 0; d < 3; ++d)
     file << bmin[d] << " " << bmax[d] << "\n";
   file << "ITEM: ATOMS id type x y z radius vx vy vz qw qx qy qz\n";
@@ -75,27 +81,31 @@ inline void writeLammpsDump(const std::string& filename, int step, const std::ve
       qz = quat[4 * i + 2];
       qw = quat[4 * i + 3];
     }
-    file << (i + 1) << " 1 " << pos[3 * i] << " " << pos[3 * i + 1] << " " << pos[3 * i + 2] << " "
-         << r << " " << vx << " " << vy << " " << vz << " " << qw << " " << qx << " " << qy << " "
-         << qz << "\n";
+    const int type = (i < types.size()) ? types[i] : 1;
+    file << (i + 1) << " " << type << " " << pos[3 * i] << " " << pos[3 * i + 1] << " "
+         << pos[3 * i + 2] << " " << r << " " << vx << " " << vy << " " << vz << " " << qw << " "
+         << qx << " " << qy << " " << qz << "\n";
   }
 }
 
-// Scalar-SDF ImageData VTI (ParaView), x-fastest grid [rx*ry*rz], origin = domain min, spacing =
-// extent/res.
+// Scalar-SDF ImageData VTI (ParaView), x-fastest grid [rx*ry*rz] of the samples generateSdf takes
+// at the CELL CENTRES of [minB, maxB]: point data with spacing h = extent/res and origin = minB +
+// h/2.
 inline void writeSdfVti(const std::string& filename, const std::vector<float>& grid, int rx, int ry,
                         int rz, const float* minB, const float* maxB) {
-  const double sx = rx > 1 ? (double(maxB[0]) - minB[0]) / (rx - 1) : 1.0;
-  const double sy = ry > 1 ? (double(maxB[1]) - minB[1]) / (ry - 1) : 1.0;
-  const double sz = rz > 1 ? (double(maxB[2]) - minB[2]) / (rz - 1) : 1.0;
+  const double sx = (double(maxB[0]) - minB[0]) / rx;
+  const double sy = (double(maxB[1]) - minB[1]) / ry;
+  const double sz = (double(maxB[2]) - minB[2]) / rz;
   std::ofstream out(filename);
   if (!out)
     throw std::runtime_error("Could not open file for writing: " + filename);
   out << "<?xml version=\"1.0\"?>\n";
   out << "<VTKFile type=\"ImageData\" version=\"0.1\" byte_order=\"LittleEndian\">\n";
   out << "  <ImageData WholeExtent=\"0 " << (rx - 1) << " 0 " << (ry - 1) << " 0 " << (rz - 1)
-      << "\" Origin=\"" << minB[0] << " " << minB[1] << " " << minB[2] << "\" Spacing=\"" << sx
-      << " " << sy << " " << sz << "\">\n";
+      << "\" Origin=\"" << std::setprecision(std::numeric_limits<double>::max_digits10)
+      << minB[0] + 0.5 * sx << " " << minB[1] + 0.5 * sy << " " << minB[2] + 0.5 * sz
+      << "\" Spacing=\"" << sx << " " << sy << " " << sz << "\">\n"
+      << std::setprecision(6);  // the samples keep the stream's default precision
   out << "    <Piece Extent=\"0 " << (rx - 1) << " 0 " << (ry - 1) << " 0 " << (rz - 1) << "\">\n";
   out << "      <PointData Scalars=\"sdf\">\n";
   out << "        <DataArray type=\"Float32\" Name=\"sdf\" format=\"ascii\">\n";

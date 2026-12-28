@@ -4,7 +4,8 @@
 /// Kokkos port of output_sdf.cu (init_grid + splat_particles + Jacobi-Eikonal solve). For each grid
 /// voxel: (1) init to +inf (100), (2) SPLAT — every particle writes the EXACT transformed analytic
 /// SDF over its AABB band via atomic-min (and marks those cells fixed), (3) EIKONAL — a Jacobi
-/// fast-iterative-method propagates the (positive) distance into the far field, periodic-wrapped. A
+/// fast-iterative-method propagates the (positive) distance into the far field, periodic-wrapped,
+/// with each axis's own voxel spacing (eikonalUpdate). A
 /// faithful copy of the CUDA kernels (same band, same bounding radius, same quadratic solve, same
 /// max(res)*4 iteration cap), over the Kokkos particle SoA + the ported analytic SDFs.
 /// Deterministic (atomic-min + Jacobi) -> matches CUDA for the same particle configuration. Runs on
@@ -15,13 +16,139 @@
 #include <Kokkos_Core.hpp>
 #include <vector>
 
-#include "dem_portable.hpp"  // F3/F4, invRotateVector, sdfSphere/sdfHollowCylinder, ShapeKind
-#include "narrowphase.hpp"   // ShapeDesc, CpExec/CpMem, view aliases
+#include "dem_portable.hpp"  // F3/F4, invRotateVector, ShapeKind
+#include "narrowphase.hpp"   // ShapeDesc, sdfEvalShape, CpExec/CpMem, view aliases
 
 namespace peclet::dem {
 
+/// The value of a voxel without a neighbour value yet.
+inline constexpr float kSdfFar = 100.0f;
+
+/// First-order upwind (Godunov) solution u of |grad u| = 1 at a cubic voxel of side h, from the
+/// smaller neighbour value of each axis: the largest set of the lowest values for which u is above
+/// all of them, sum_k ((u - value_k) / h)^2 = 1.
+KOKKOS_INLINE_FUNCTION float eikonalUpdateCubic(float a, float b, float c, float h) {
+  if (a > b) {
+    float t = a;
+    a = b;
+    b = t;
+  }
+  if (b > c) {
+    float t = b;
+    b = c;
+    c = t;
+  }
+  if (a > b) {
+    float t = a;
+    a = b;
+    b = t;
+  }
+  float u = kSdfFar, u1 = a + h;
+  if (u1 <= b)
+    u = u1;
+  else {
+    const float d2 = 2.0f * h * h - (a - b) * (a - b);
+    float u2 = (d2 < 0.0f) ? kSdfFar : (a + b + Kokkos::sqrt(d2)) * 0.5f;
+    if (u2 <= c)
+      u = u2;
+    else {
+      const float s = a + b + c, qd = s * s - 3.0f * (a * a + b * b + c * c - h * h);
+      u = (qd < 0.0f) ? kSdfFar : (s + Kokkos::sqrt(qd)) / 3.0f;
+    }
+  }
+  return u;
+}
+
+/// The same with a spacing per axis: sum_k ((u - value_k) / spacing_k)^2 = 1. With equal spacings
+/// it equals eikonalUpdateCubic up to rounding; cubic grids keep that one, and so their results.
+KOKKOS_INLINE_FUNCTION float eikonalUpdate(F3 values, F3 spacings) {
+  float value[3] = {values.x, values.y, values.z};
+  float spacing[3] = {spacings.x, spacings.y, spacings.z};
+  auto order = [&](int i, int j) {
+    if (value[i] > value[j]) {
+      const float v = value[i], h = spacing[i];
+      value[i] = value[j];
+      spacing[i] = spacing[j];
+      value[j] = v;
+      spacing[j] = h;
+    }
+  };
+  order(0, 1);
+  order(1, 2);
+  order(0, 1);
+  const float a = value[0], b = value[1], c = value[2], h = spacing[0];
+  const float u1 = a + h;
+  if (u1 <= b)
+    return u1;
+  // Weights relative to the first spacing, so that they are of order one in any length unit.
+  const float wb = (h / spacing[1]) * (h / spacing[1]), wc = (h / spacing[2]) * (h / spacing[2]);
+  const float w2 = 1.0f + wb;
+  const float d2 = w2 * h * h - wb * (a - b) * (a - b);
+  const float u2 = (d2 < 0.0f) ? kSdfFar : (a + wb * b + Kokkos::sqrt(d2)) / w2;
+  if (u2 <= c)
+    return u2;
+  const float w3 = w2 + wc;
+  const float d3 =
+      w3 * h * h - wb * (a - b) * (a - b) - wc * (a - c) * (a - c) - wb * wc * (b - c) * (b - c);
+  return (d3 < 0.0f) ? kSdfFar : (a + wb * b + wc * c + Kokkos::sqrt(d3)) / w3;
+}
+
+/// One Jacobi sweep of the far field over the voxels that the splat left free, periodic-wrapped.
+/// Cubic voxels have a kernel of their own: in one kernel with the general update a device compiler
+/// contracts the arithmetic differently, and the results of cubic grids would change.
+template <bool Cubic>
+struct EikonalSweep {
+  Kokkos::View<float*, CpMem> din, dout;
+  Kokkos::View<int*, CpMem> st;  // 1 = fixed by the splat
+  int rx, ry, rz;
+  bool px, py, pz;
+  F3 vox;
+  float h;  // = vox.x, the side of a cubic voxel
+
+  KOKKOS_INLINE_FUNCTION void operator()(long idx) const {
+    if (st(idx) == 1) {
+      dout(idx) = din(idx);
+      return;
+    }
+    const long sy = rx, sz = (long)rx * ry;
+    const int z = (int)(idx / sz);
+    const long rem = idx % sz;
+    const int y = (int)(rem / sy), x = (int)(rem % sy);
+    float xm = 100.0f, xp = 100.0f, ym = 100.0f, yp = 100.0f, zm = 100.0f, zp = 100.0f;
+    if (x > 0)
+      xm = din(idx - 1);
+    else if (px)
+      xm = din(idx - 1 + rx);
+    if (x < rx - 1)
+      xp = din(idx + 1);
+    else if (px)
+      xp = din(idx + 1 - rx);
+    if (y > 0)
+      ym = din(idx - sy);
+    else if (py)
+      ym = din((long)z * sz + (long)(ry - 1) * sy + x);
+    if (y < ry - 1)
+      yp = din(idx + sy);
+    else if (py)
+      yp = din((long)z * sz + x);
+    if (z > 0)
+      zm = din(idx - sz);
+    else if (pz)
+      zm = din((long)(rz - 1) * sz + (long)y * sy + x);
+    if (z < rz - 1)
+      zp = din(idx + sz);
+    else if (pz)
+      zp = din((long)y * sy + x);
+    const float a = Kokkos::fmin(xm, xp), b = Kokkos::fmin(ym, yp), c = Kokkos::fmin(zm, zp);
+    if constexpr (Cubic)
+      dout(idx) = eikonalUpdateCubic(a, b, c, h);
+    else
+      dout(idx) = eikonalUpdate(F3{a, b, c}, vox);
+  }
+};
+
 // Generate the SDF grid (flat, x-fastest: i = x + y*rx + z*rx*ry; negative inside solid) over
-// [min,max].
+// [min,max], sampled at the cell centres min + (i + 1/2) (max - min) / res.
 /// `globalScale` multiplies every per-particle `scale`, exactly as the narrow-phase does
 /// (narrowphase.hpp: `effScale = scale(i) * globalScale`). It defaults to 1 so existing callers are
 /// unchanged; passing the simulation's real value is what makes the exported field agree with the
@@ -61,6 +188,9 @@ inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, 
         if (shp.type == HOLLOW_CYLINDER) {
           const float r = shp.params.x, h = shp.params.y;
           rbound = Kokkos::sqrt(r * r + (h * 0.5f) * (h * 0.5f));
+        } else if (shp.type == BOX) {
+          const F4 e = shp.params;  // half-extents
+          rbound = Kokkos::sqrt(e.x * e.x + e.y * e.y + e.z * e.z);
         } else if (shp.type == SPHERE)
           rbound = shp.params.x;
         else if (shp.type == SHAPE_GRID_SDF || shp.type == SHAPE_SCENE)
@@ -94,16 +224,7 @@ inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, 
                           origin.z + (z + 0.5f) * vox.z};
               const F3 prel = sub3(vp, pw);
               const F3 plocal = scale3(invRotateVector(q, prel), 1.0f / sc);
-              float distc = 100.0f;
-              if (shp.type == HOLLOW_CYLINDER)
-                distc = sdfHollowCylinder(plocal, shp.params);
-              else if (shp.type == SPHERE)
-                distc = sdfSphere(plocal, shp.params);
-              else if (shp.type == SHAPE_GRID_SDF)
-                distc = sampleGridSdf(plocal, shp, sdfGrid);
-              else if (shp.type == SHAPE_SCENE)
-                distc = sdfEvalShape(plocal, shp, sdfGrid);  // composed tree, exact
-              const float dist = distc * sc;
+              const float dist = sdfEvalShape(plocal, shp, sdfGrid) * sc;
               const int wx = (x % rx + rx) % rx, wy = (y % ry + ry) % ry, wz = (z % rz + rz) % rz;
               if (!px && (x < 0 || x >= rx))
                 continue;
@@ -122,78 +243,16 @@ inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, 
   // EIKONAL: Jacobi fast-iterative-method (ping-pong), max(res)*4 iterations, periodic wrap.
   Kokkos::View<float*, CpMem> grid2("sdf_grid2", total);
   const int iters = Kokkos::max(Kokkos::max(rx, ry), rz) * 4;
-  const float h = vox.x;
+  const bool cubic = vox.x == vox.y && vox.y == vox.z;
   Kokkos::View<float*, CpMem> in = grid, out = grid2;
   for (int it = 0; it < iters; ++it) {
-    Kokkos::View<float*, CpMem> din = in, dout = out;
-    Kokkos::View<int*, CpMem> st = state;
-    Kokkos::parallel_for(
-        "peclet::dem::sdf::eikonal", Kokkos::RangePolicy<CpExec>(space, 0, total),
-        KOKKOS_LAMBDA(long idx) {
-          if (st(idx) == 1) {
-            dout(idx) = din(idx);
-            return;
-          }
-          const long sy = rx, sz = (long)rx * ry;
-          const int z = (int)(idx / sz);
-          const long rem = idx % sz;
-          const int y = (int)(rem / sy), x = (int)(rem % sy);
-          float xm = 100.0f, xp = 100.0f, ym = 100.0f, yp = 100.0f, zm = 100.0f, zp = 100.0f;
-          if (x > 0)
-            xm = din(idx - 1);
-          else if (px)
-            xm = din(idx - 1 + rx);
-          if (x < rx - 1)
-            xp = din(idx + 1);
-          else if (px)
-            xp = din(idx + 1 - rx);
-          if (y > 0)
-            ym = din(idx - sy);
-          else if (py)
-            ym = din((long)z * sz + (long)(ry - 1) * sy + x);
-          if (y < ry - 1)
-            yp = din(idx + sy);
-          else if (py)
-            yp = din((long)z * sz + x);
-          if (z > 0)
-            zm = din(idx - sz);
-          else if (pz)
-            zm = din((long)(rz - 1) * sz + (long)y * sy + x);
-          if (z < rz - 1)
-            zp = din(idx + sz);
-          else if (pz)
-            zp = din((long)y * sy + x);
-          float a = Kokkos::fmin(xm, xp), b = Kokkos::fmin(ym, yp), c = Kokkos::fmin(zm, zp);
-          if (a > b) {
-            float t = a;
-            a = b;
-            b = t;
-          }
-          if (b > c) {
-            float t = b;
-            b = c;
-            c = t;
-          }
-          if (a > b) {
-            float t = a;
-            a = b;
-            b = t;
-          }
-          float u = 100.0f, u1 = a + h;
-          if (u1 <= b)
-            u = u1;
-          else {
-            const float d2 = 2.0f * h * h - (a - b) * (a - b);
-            float u2 = (d2 < 0.0f) ? 100.0f : (a + b + Kokkos::sqrt(d2)) * 0.5f;
-            if (u2 <= c)
-              u = u2;
-            else {
-              const float s = a + b + c, qd = s * s - 3.0f * (a * a + b * b + c * c - h * h);
-              u = (qd < 0.0f) ? 100.0f : (s + Kokkos::sqrt(qd)) / 3.0f;
-            }
-          }
-          dout(idx) = u;
-        });
+    const EikonalSweep<true> cubicSweep{in, out, state, rx, ry, rz, px, py, pz, vox, vox.x};
+    const EikonalSweep<false> sweep{in, out, state, rx, ry, rz, px, py, pz, vox, vox.x};
+    const Kokkos::RangePolicy<CpExec> voxels(space, 0, total);
+    if (cubic)
+      Kokkos::parallel_for("peclet::dem::sdf::eikonal", voxels, cubicSweep);
+    else
+      Kokkos::parallel_for("peclet::dem::sdf::eikonal", voxels, sweep);
     space.fence();
     auto tmp = in;
     in = out;

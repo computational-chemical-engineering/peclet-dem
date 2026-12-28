@@ -22,7 +22,7 @@ This section explains how to visualize `peclet.dem` simulation results using Ovi
 4.  Ovito should automatically detect the columns. Ensure the mapping is correct:
     - `id`, `type`: Standard
     - `x`, `y`, `z`: Position
-    - `radius`: Radius
+    - `radius`: Radius (the bounding radius of the grain's own shape times its scale)
     - `vx`, `vy`, `vz`: Velocity (optional)
     - `qw`, `qx`, `qy`, `qz`: **User-defined** (do not map to Orientation yet).
 
@@ -35,7 +35,8 @@ This section explains how to visualize `peclet.dem` simulation results using Ovi
 
 6.  **Setting Particle Shape**:
     - Click **Add modifier** -> **Particle Types**.
-    - Select **Type 1**.
+    - Select **Type 1**. In a mixture the type is the shape index plus 1 (`add_shape` returned the
+      index), so every shape gets its own mesh.
     - Change "Shape" to **Mesh/User-defined**.
     - Load `particle_shape.stl`.
     - **Note**: The STL is a base shape ($r=1$). Ovito will automatically scale it by the `Radius` property.
@@ -51,7 +52,8 @@ We use **ParaView** to visualize volumetric data, such as Signed Distance Fields
 
 ## 1. Prerequisites
 - **ParaView** (Open Source).
-- Generated VTI files (e.g., `sdf_output.vti`).
+- Generated VTI files (e.g., `sdf_output.vti` from `export_sdf`): point data at the cell centres of
+  the domain, so the first and last points lie half a cell inside it.
 
 ## 2. Workflow
 

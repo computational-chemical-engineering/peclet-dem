@@ -205,6 +205,28 @@ class ShapeRegistry {
 
   int numShapes() const { return static_cast<int>(shapesHost_.size()); }
 
+  /// Shape index of every real particle (the index add_shape returned; shape 0 by default).
+  std::vector<int> shapeIds() const {
+    auto sid = Kokkos::create_mirror_view(P_.shapeId);
+    Kokkos::deep_copy(sid, P_.shapeId);
+    return std::vector<int>(sid.data(), sid.data() + P_.numReal);
+  }
+
+  /// World-space bounding radius of every real particle: its OWN shape's canonical bounding radius
+  /// x scale x globalScale. Not baseRadius_, the largest of the registry, which sizes the
+  /// broad-phase reach.
+  std::vector<float> boundingRadii() const {
+    const std::vector<int> ids = shapeIds();
+    auto sc = Kokkos::create_mirror_view(P_.scale);
+    Kokkos::deep_copy(sc, P_.scale);
+    std::vector<float> radii(ids.size());
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      const float bound = shapesHost_.empty() ? baseRadius_ : baseRadiusHost_[ids[i]];
+      radii[i] = sc(i) * P_.globalScale * bound;
+    }
+    return radii;
+  }
+
   // Import a general particle as a grid SDF (canonical, unit-scale space) + a surface point shell +
   // its unit-mass principal-frame diagonal inverse inertia. Replaces shape 0, so every particle
   // becomes an instance of this shape (per-particle position/quaternion/scale still apply). `grid`

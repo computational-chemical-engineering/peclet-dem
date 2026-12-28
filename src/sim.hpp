@@ -792,17 +792,17 @@ class Simulation : public ShapeRegistry {
   // Max pair interpenetration on the current committed state (CUDA Simulation::compute_overlaps).
   float computeOverlaps() { return peclet::dem::computeOverlaps(P_); }
 
-  // LAMMPS "dump custom" of the current committed state (CUDA Simulation::export_lammps). Radius =
-  // scale*globalScale*baseRadius; bounds computed from the particle AABBs.
+  // LAMMPS "dump custom" of the current committed state (CUDA Simulation::export_lammps). Type =
+  // shape index + 1, radius = the grain's own bounding radius (boundingRadii), one boundary flag
+  // per axis; bounds computed from the particle AABBs.
   void exportLammps(const std::string& filename, int step) const {
     const std::vector<float> pos = getPositions(), vel = getVelocities(), quat = getQuaternions();
-    auto sc = Kokkos::create_mirror_view(P_.scale);
-    Kokkos::deep_copy(sc, P_.scale);
-    std::vector<float> radii(P_.numReal);
-    for (int i = 0; i < P_.numReal; ++i)
-      radii[i] = sc(i) * P_.globalScale * baseRadius_;
-    const bool pbc = P_.domain.periodic_x || P_.domain.periodic_y || P_.domain.periodic_z;
-    peclet::dem::writeLammpsDump(filename, step, pos, vel, quat, radii, nullptr, nullptr, pbc);
+    std::vector<int> types = shapeIds();
+    for (int& t : types)
+      ++t;  // LAMMPS types count from 1
+    peclet::dem::writeLammpsDump(filename, step, pos, vel, quat, boundingRadii(), nullptr, nullptr,
+                                 {P_.domain.periodic_x, P_.domain.periodic_y, P_.domain.periodic_z},
+                                 types);
   }
 
   // SDF field over the domain -> ImageData VTI (CUDA Simulation::export_sdf).
@@ -1143,13 +1143,13 @@ class Simulation : public ShapeRegistry {
     return peclet::dem::restBankStats(P_.bodyOrphan, P_.numReal);
   }
 
-  // ParaView PolyData (points + Radius + Velocity), faithful to CUDA Simulation::write_vtp:
-  // Radius = scale * globalScale * baseRadius.
+  // ParaView PolyData: points + Radius (the grain's own bounding radius, boundingRadii) + ShapeId
+  // (its shape index) + Velocity.
   void writeVtp(const std::string& filename) const {
     auto pos = Kokkos::create_mirror_view(P_.pos);
     Kokkos::deep_copy(pos, P_.pos);
-    auto sc = Kokkos::create_mirror_view(P_.scale);
-    Kokkos::deep_copy(sc, P_.scale);
+    const std::vector<float> radii = boundingRadii();
+    const std::vector<int> ids = shapeIds();
     auto vel = Kokkos::create_mirror_view(P_.vel);
     Kokkos::deep_copy(vel, P_.vel);
     const int n = P_.numReal;
@@ -1173,7 +1173,12 @@ class Simulation : public ShapeRegistry {
     out << "        <DataArray type=\"Float32\" Name=\"Radius\" NumberOfComponents=\"1\" "
            "format=\"ascii\">\n";
     for (int i = 0; i < n; ++i)
-      out << sc(i) * P_.globalScale * baseRadius_ << " ";
+      out << radii[i] << " ";
+    out << "\n        </DataArray>\n";
+    out << "        <DataArray type=\"Int32\" Name=\"ShapeId\" NumberOfComponents=\"1\" "
+           "format=\"ascii\">\n";
+    for (int i = 0; i < n; ++i)
+      out << ids[i] << " ";
     out << "\n        </DataArray>\n";
     out << "        <DataArray type=\"Float32\" Name=\"Velocity\" NumberOfComponents=\"3\" "
            "format=\"ascii\">\n";

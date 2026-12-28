@@ -905,7 +905,8 @@ NB_MODULE(_dem, m) {
           },
           nb::arg("resolution"),
           "Reconstruct the packed-bed SDF (negative inside solid) over the domain on an (rx, ry, "
-          "rz) grid; returns an (rx, ry, rz) array indexed [x, y, z].")
+          "rz) grid; returns an (rx, ry, rz) array indexed [x, y, z]. The samples are at the cell "
+          "centres: sample i of an axis lies at origin + (i + 1/2) * extent / resolution.")
       .def(
           "export_sdf",
           [](Simulation& s, const std::string& filename, std::tuple<int, int, int> res) {
@@ -914,11 +915,16 @@ NB_MODULE(_dem, m) {
             s.exportSdf(filename, rx, ry, rz);
           },
           nb::arg("filename"), nb::arg("resolution"),
-          "Reconstruct and write the packed-bed SDF on an (rx, ry, rz) grid to a VTI file.")
+          "Reconstruct the packed-bed SDF of get_sdf_grid and write it to a VTI file: point data "
+          "whose points are the cell centres (origin = domain corner + spacing / 2, spacing = "
+          "extent / resolution).")
       .def("write_vtp", &Simulation::writeVtp, nb::arg("filename"),
-           "Write particle state to a VTP file (ParaView/Ovito).")
+           "Write particle state to a VTP file (ParaView/Ovito): position, Radius (the bounding "
+           "radius of the grain's own shape x its scale), ShapeId (the index add_shape returned) "
+           "and Velocity.")
       .def("export_lammps", &Simulation::exportLammps, nb::arg("filename"), nb::arg("step"),
-           "Export particle state to a LAMMPS dump file.")
+           "Export particle state to a LAMMPS dump file: type = shape index + 1, radius = the "
+           "bounding radius of the grain's own shape x its scale, and one boundary flag per axis.")
       // ---- execution policy -----------------------------------------------------------------
       .def(
           "set_sleeping",
@@ -1063,7 +1069,7 @@ NB_MODULE(_dem, m) {
         const float* pmn = box_min ? box_min->data() : nullptr;
         const float* pmx = box_max ? box_max->data() : nullptr;
         peclet::dem::writeLammpsDump(filename, step, to_vec(pos), to_vec(vel), to_vec(quats),
-                                     to_vec(radii), pmn, pmx, periodic);
+                                     to_vec(radii), pmn, pmx, {periodic, periodic, periodic});
       },
       nb::arg("filename"), nb::arg("step"), nb::arg("pos"), nb::arg("vel"), nb::arg("quats"),
       nb::arg("radii"), nb::arg("box_min") = std::nullopt, nb::arg("box_max") = std::nullopt,
