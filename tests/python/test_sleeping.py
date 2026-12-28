@@ -1,0 +1,281 @@
+"""Island sleeping (`set_sleeping`, on by default) against the same run without it.
+
+A grain at rest falls asleep and is skipped by the integrator, so whatever sets it in motion must
+wake it in the step in which it starts to act. Every test settles a scene until all grains sleep,
+then applies one change to two copies of it: one keeps sleeping on, the other turns it off in the
+same step. The two must agree from that step on, bit for bit for a single grain.
+"""
+import numpy as np
+import pytest
+
+from peclet import dem
+
+R, G, DT = 0.5, 9.81, 1.0e-3
+
+
+def _f32(a):
+    return np.ascontiguousarray(np.asarray(a, dtype=np.float32))
+
+
+def _scene(pos, friction=0.5, skin=0.0, asleep=1.0):
+    """Unit-mass spheres on the plane z = 0, stepped until the fraction `asleep` of them sleeps."""
+    n = len(pos)
+    s = dem.Simulation(n + 8)
+    s.initialize_shape("sphere", radius=R)
+    s.set_domain((-20.0, -20.0, -1.0), (20.0, 20.0, 40.0))
+    s.set_periodic(False, False, False)
+    s.set_gravity((0.0, 0.0, -G))
+    s.set_material_params(0.0, 0.0, friction)
+    s.set_solver_iterations(8, 8)
+    s.set_verlet_skin(skin)
+    s.add_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    s.set_dt(DT)
+    s.set_positions(_f32(pos))
+    s.set_velocities(np.zeros((n, 3), np.float32))
+    for _ in range(40):
+        s.step(50)
+        if s.num_asleep >= asleep * n:
+            return s
+    raise AssertionError(f"{s.num_asleep} of {n} grains asleep after 2000 steps")
+
+
+def _write_view(view, value):
+    """Fill a zero-copy (N,3) view: NumPy on a host build, CuPy on a device one."""
+    if isinstance(view, np.ndarray):
+        view[...] = value
+        return
+    cp = pytest.importorskip("cupy")
+    cp.from_dlpack(view)[...] = cp.asarray(np.asarray(value, np.float32))
+    cp.cuda.get_current_stream().synchronize()
+
+
+def _state(s):
+    return np.hstack([np.asarray(a).reshape(s.num_particles, -1) for a in (
+        s.get_positions(), s.get_velocities(), s.get_angular_velocities(), s.get_quaternions())])
+
+
+def _compare(pos, change, steps=60, **scene):
+    """Trajectories of `change` applied to the sleeping scene, with sleeping on and off from there
+    on. `steps` stays below the 64 quiet steps after which a grain may sleep again."""
+    out = []
+    for sleeping in (True, False):
+        s = _scene(pos, **scene)
+        frames = [_state(s)]  # frame 0: before the change
+        change(s)
+        if not sleeping:
+            s.set_sleeping(False)
+        for _ in range(steps):
+            s.step(1)
+            frames.append(_state(s))
+        out.append(np.array(frames))
+    on, off = out
+    assert np.array_equal(on[0], off[0]), "the two copies differ before the change"
+    return on, off
+
+
+ONE = [[0.0, 0.0, R]]
+SKIN = pytest.mark.parametrize("skin", [0.0, 0.2], ids=["rebuild", "verlet_skin"])
+
+
+@SKIN
+@pytest.mark.parametrize("force", [(0.0, 0.0, 3.0 * G), (2.0 * G, 0.0, 0.0)], ids=["up", "side"])
+@pytest.mark.parametrize("how", ["setter", "view"])
+def test_external_force_moves_a_sleeping_grain(force, how, skin):
+    """3 weights upward, or a sideways force above friction, by the setter and by the view."""
+    def change(s):
+        if how == "setter":
+            s.set_external_forces(_f32([force]))
+        else:
+            _write_view(s.get_external_forces_view(), force)
+
+    on, off = _compare(ONE, change, skin=skin)
+    assert np.array_equal(on, off), np.abs(on - off).max()
+    axis = 2 if force[2] else 0
+    accel = 2.0 * G if force[2] else 1.5 * G  # friction 0.5 holds back half a weight
+    dist = on[-1, 0, axis] - (R if axis == 2 else 0.0)
+    assert dist == pytest.approx(0.5 * accel * (60 * DT) ** 2, rel=0.02)
+
+
+def test_grain_falls_when_the_external_force_ends():
+    """The force lifts the grain and is then cleared: no grain may sleep in mid-air."""
+    s = _scene(ONE)
+    s.set_external_forces(_f32([(0.0, 0.0, 3.0 * G)]))
+    s.step(100)
+    s.clear_external_forces()
+    s.step(10)
+    v = float(s.get_velocities()[0, 2])
+    assert v == pytest.approx(2.0 * G * 100 * DT - G * 10 * DT, rel=1e-3)
+    s.step(1000)
+    assert float(s.get_positions()[0, 2]) == pytest.approx(R, abs=1e-3)
+
+
+def test_zero_external_force_leaves_sleepers_asleep():
+    s = _scene(ONE)
+    s.set_external_forces(np.zeros((1, 3), np.float32))
+    p = np.asarray(s.get_positions()).copy()
+    s.step(20)
+    assert s.num_asleep == 1
+    assert np.array_equal(p, np.asarray(s.get_positions()))
+
+
+def test_uniform_force_lifts_a_settled_bed():
+    """400 grains, settled, at least 350 asleep, under 1.2 weights upward: all rise with 0.2 g."""
+    rng = np.random.RandomState(5)
+    ax = 1.02 * np.arange(10) - 4.6
+    pos = np.array([(x, y, R + 1.02 * k) for k in range(4) for x in ax for y in ax])
+    pos[:, :2] += rng.uniform(-0.01, 0.01, (len(pos), 2))
+    s = _scene(pos, asleep=350 / 400)
+    z0 = np.asarray(s.get_positions())[:, 2].copy()
+    s.set_external_forces(_f32(np.tile((0.0, 0.0, 1.2 * G), (len(pos), 1))))
+    s.step(500)
+    rise = np.asarray(s.get_positions())[:, 2] - z0
+    assert rise.mean() == pytest.approx(0.5 * 0.2 * G * 0.5**2, rel=0.02)
+    assert rise.min() > 0.8 * rise.mean()
+
+
+def _tray(s, half=(6.0, 6.0, 0.5), center=(0.0, 0.0, -0.5)):
+    """An analytic box wall; the default one has its top face at z = 0. Returns its index."""
+    kind_box = np.array([3, 0, 0], np.int32)
+    reals = _f32([*half, 0, 0, 0, 0, 0, *center, 0, 0, 0, 1, 1])
+    return s.add_analytic_wall(kind_box, reals, 0, False, 0.0, 0.5)
+
+
+def _view_z(name, value):
+    def change(s):
+        view = getattr(s, name)()
+        a = np.zeros((s.num_particles, 3), np.float32)
+        a[:, 2] = value
+        _write_view(view, a)
+    return change
+
+
+STACK = [[0.0, 0.0, R], [0.0, 0.0, 3.0 * R]]
+CHANGES = {
+    "gravity_tilted": (ONE, lambda s: s.set_gravity((G, 0.0, -0.1 * G))),
+    "gravity_reversed": (ONE, lambda s: s.set_gravity((0.0, 0.0, G))),
+    "velocity": (ONE, lambda s: s.set_velocities(_f32([[1.0, 0.0, 0.0]]))),
+    "slow_velocity": (ONE, lambda s: s.set_velocities(_f32([[0.05, 0.0, 0.0]]))),
+    "velocity_view": (ONE, _view_z("get_velocities_view", 1.0)),
+    "spin": (ONE, lambda s: s.set_angular_velocities(_f32([[0.0, 5.0, 0.0]]))),
+    "positions": (ONE, lambda s: s.set_positions(_f32([[0.0, 0.0, 2.0]]))),
+    "positions_view": (ONE, _view_z("get_positions_view", 2.0)),
+    "growth": (STACK, lambda s: s.set_growth_params(5.0, 0.5)),
+    "scales": (STACK, lambda s: s.set_scales(_f32([1.1, 1.1]))),
+    "global_scale": (STACK, lambda s: s.set_global_scale(1.1)),
+}
+
+
+@SKIN
+@pytest.mark.parametrize("name", CHANGES)
+def test_a_change_from_outside_wakes_sleepers(name, skin):
+    """Gravity, state and size written while the grains sleep act from the next step on."""
+    pos, change = CHANGES[name]
+    on, off = _compare(pos, change, skin=skin)
+    assert np.abs(off[-1] - off[0]).max() > 1e-3, "the change must move something"
+    assert np.array_equal(on, off), np.abs(on - off).max()
+
+
+@pytest.mark.parametrize("velocity", [0.2, -0.2], ids=["up", "down"])
+@pytest.mark.parametrize("surface_velocity", [True, False], ids=["with_velocity", "geometry_only"])
+def test_sleepers_follow_a_moving_wall(velocity, surface_velocity):
+    """Two stacked spheres on a tray that rises or sinks slower than free fall ride on it."""
+    ends = []
+    for sleeping in (True, False):
+        s = dem.Simulation(8)
+        s.initialize_shape("sphere", radius=R)
+        s.set_domain((-20.0, -20.0, -5.0), (20.0, 20.0, 40.0))
+        s.set_periodic(False, False, False)
+        s.set_gravity((0.0, 0.0, -G))
+        s.set_material_params(0.0, 0.0, 0.5)
+        s.set_solver_iterations(8, 8)
+        wall = _tray(s)
+        s.set_dt(DT)
+        s.set_positions(_f32(STACK))
+        s.set_velocities(np.zeros((2, 3), np.float32))
+        s.step(200)
+        assert s.num_asleep == 2
+        s.set_sleeping(sleeping)
+        for i in range(500):
+            s.set_wall_transform(wall, (0.0, 0.0, velocity * (i + 1) * DT))
+            if surface_velocity:
+                s.set_wall_velocity(wall, (0.0, 0.0, velocity))
+            s.step(1)
+        ends.append(np.asarray(s.get_positions())[:, 2].copy())
+    assert ends[0] == pytest.approx(ends[1], abs=1e-6)
+    assert ends[0] == pytest.approx([R + velocity * 0.5, 3.0 * R + velocity * 0.5], abs=5e-3)
+
+
+def test_a_wall_added_under_sleepers_pushes_them_out():
+    s = _scene(ONE)
+    _tray(s, half=(6.0, 6.0, 0.6), center=(0.0, 0.0, -0.5))  # its top face at z = 0.1
+    s.step(50)
+    assert float(s.get_positions()[0, 2]) == pytest.approx(R + 0.1, abs=5e-3)
+
+
+@SKIN
+def test_new_particle_set_forgets_the_cached_pairs(skin):
+    """A second set_positions with one more grain, 0.12 deep in the first: the pair list kept for
+    the first set (Verlet skin) does not hold the pair and must not hide it."""
+    s = dem.Simulation(8)
+    s.initialize_shape("sphere", radius=R)
+    s.set_domain((-20.0, -20.0, -20.0), (20.0, 20.0, 20.0))
+    s.set_solver_iterations(8, 8)
+    s.set_verlet_skin(skin)
+    s.set_dt(DT)
+    s.set_positions(_f32([[0.9, 0.0, 0.0]]))
+    s.step(5)
+    s.set_positions(_f32([[0.9, 0.0, 0.0], [0.02, 0.0, 0.0]]))
+    s.step(1)
+    p = np.asarray(s.get_positions())
+    assert p[0, 0] - p[1, 0] > 0.98
+
+
+def test_writing_the_same_state_back_leaves_sleepers_asleep():
+    s = _scene(ONE)
+    s.set_velocities(_f32(s.get_velocities()))
+    s.set_quaternions(_f32(s.get_quaternions()))
+    s.set_gravity((0.0, 0.0, -G))
+    s.compute_overlaps()
+    s.step(1)
+    assert s.num_asleep == 1
+
+
+def test_overlap_probe_does_not_hide_a_write():
+    """compute_overlaps between a write to a sleeping grain and the step."""
+    s = _scene(ONE)
+    s.set_velocities(_f32([[0.0, 0.0, 1.0]]))
+    s.compute_overlaps()
+    s.step(10)
+    assert float(s.get_positions()[0, 2]) > R + 5e-3
+
+
+@pytest.mark.parametrize("change", ["periodic_off", "wider_box"])
+def test_sleeper_on_a_periodic_image_falls_when_the_image_goes(change):
+    """A sphere rests on three pinned ones, two of them through the periodic face x = 0. Without the
+    periodicity, or with the face moved away, two of its supports are gone."""
+    ends = []
+    for sleeping in (True, False):
+        s = dem.Simulation(8)
+        s.initialize_shape("sphere", radius=R)
+        s.set_domain((0.0, -20.0, -1.0), (6.0, 20.0, 40.0))
+        s.set_periodic(True, False, False)
+        s.set_gravity((0.0, 0.0, -G))
+        s.set_material_params(0.0, 0.0, 0.5)
+        s.set_solver_iterations(8, 8)
+        s.add_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        s.set_dt(DT)
+        s.set_positions(_f32([[0.6, 0.0, R], [5.4, 0.52, R], [5.4, -0.52, R], [0.0, 0.0, 1.25]]))
+        s.set_velocities(np.zeros((4, 3), np.float32))
+        s.set_inv_mass(_f32([0.0, 0.0, 0.0, 1.0]))
+        s.step(3000)
+        assert s.num_asleep == 4
+        s.set_sleeping(sleeping)
+        z0 = float(s.get_positions()[3, 2])
+        if change == "periodic_off":
+            s.set_periodic(False, False, False)
+        else:
+            s.set_domain((-6.0, -20.0, -1.0), (12.0, 20.0, 40.0))
+        s.step(60)
+        ends.append(_state(s))
+    assert ends[1][3, 2] < z0 - 3e-3, "without sleeping it must fall"
+    assert np.abs(ends[0] - ends[1]).max() < 1e-4  # the order of the contacts may differ

@@ -273,6 +273,7 @@ struct AllRanksTotals {
 inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEvery,
                        bool forwardRotation) {
   CpExec space;
+  wakeAll(P);  // the distributed step has no sleeping and moves every body
   Kokkos::Profiling::pushRegion("dem::vote");
   const MpiDriftVote vote = mpiDriftVote(P, halo);
   Kokkos::Profiling::popRegion();

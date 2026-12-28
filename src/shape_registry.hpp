@@ -160,6 +160,7 @@ class ShapeRegistry {
     }
     Kokkos::deep_copy(P_.shapeId, sid);
     Kokkos::deep_copy(P_.invInertia, ii);
+    P_.wakeRequested = true;
   }
 
   /// Append a grid-SDF shape (the general non-spherical particle) to the mixture and return its
@@ -389,6 +390,7 @@ class ShapeRegistry {
   // an undersized buffer silently drops them and grains tunnel through walls. Floored at the
   // analytic default; grows only.
   void ensureContactCapacity() {
+    P_.wakeRequested = true;  // a shape or a wall was added: sleepers may touch something new
     P_.shellPoints = shellPoints_;
     growContactBuffers(P_, P_.capacity);
   }

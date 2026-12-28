@@ -14,8 +14,11 @@
 /// physics decision, not a solver-correctness one: a sleeper is woken only when actually disturbed
 /// (a fast approaching neighbour, a change in its contact set, or a moving wall).
 ///
-/// Single-GPU only (gravity on, no external force). Under MPI / CFD-DEM drag the caller leaves
-/// sleeping disabled, so this whole path is inert. Default ON (set_sleeping(False) disables).
+/// Single-rank only, with gravity on and no external force or torque: the step reads the loads at
+/// its start (beginSleepStep, solve_driver.hpp), and one loaded body wakes every sleeper before the
+/// predictor; so does a change of the bodies or of what they rest on from outside. The distributed
+/// and the force-based steps have no sleeping and wake every body too. Default ON
+/// (set_sleeping(False) disables).
 #ifndef DEM_SLEEPING_HPP
 #define DEM_SLEEPING_HPP
 
@@ -201,12 +204,40 @@ inline void wakeContactChange(int numReal, const SleepState& sleep, bool wakeOnC
   space.fence();
 }
 
+/// Keep the committed state of sleeper i in its predicted slots, where the next substep compares it
+/// (outsideChanges, solve_driver.hpp): a difference is a write from outside. The predictor of an
+/// awake body overwrites the slots.
+KOKKOS_INLINE_FUNCTION void recordSleeper(int i, const BodyState& bodies, const BodyPred& pred) {
+  for (int c = 0; c < 3; ++c) {
+    pred.posPred(i, c) = bodies.pos(i, c);
+    pred.velPred(i, c) = bodies.vel(i, c);
+    pred.angVelPred(i, c) = bodies.angVel(i, c);
+  }
+  for (int c = 0; c < 4; ++c)
+    pred.quatPred(i, c) = bodies.quat(i, c);
+}
+
+/// recordSleeper for all of them: after a change of the committed state that follows updateSleep.
+inline void recordSleepers(int numReal, const BodyState& bodies, const BodyPred& pred,
+                           Kokkos::View<const unsigned char*, CpMem> asleep) {
+  CpExec space;
+  Kokkos::parallel_for(
+      "peclet::dem::record_sleepers", Kokkos::RangePolicy<CpExec>(space, 0, numReal),
+      KOKKOS_LAMBDA(int i) {
+        if (asleep(i))
+          recordSleeper(i, bodies, pred);
+      });
+  space.fence();
+}
+
 /// Sleep detection (after the commit): an AWAKE, grounded body whose linear AND angular motion has
 /// stayed below sleepSpeed for K consecutive substeps is put to sleep (velocity + spin zeroed).
 /// Any body at/above the threshold, ungrounded, or on a moving wall resets its counter. `vel` /
 /// `angVel` are the committed velocities of this substep (`bodies`), zeroed in place for a body put
-/// to sleep. Updates `sleep` (asleep, sleepCounter; reads sleepMovingWall).
-inline void updateSleep(int numReal, const BodyState& bodies, Kokkos::View<const float*, CpMem> rad,
+/// to sleep. Updates `sleep` (asleep, sleepCounter; reads sleepMovingWall) and records every
+/// sleeper in `pred` (recordSleeper).
+inline void updateSleep(int numReal, const BodyState& bodies, const BodyPred& pred,
+                        Kokkos::View<const float*, CpMem> rad,
                         Kokkos::View<const unsigned char*, CpMem> grounded, const SleepState& sleep,
                         float sleepSpeed, int K) {
   const Kokkos::View<const float* [3], CpMem> vel = bodies.vel;
@@ -221,8 +252,10 @@ inline void updateSleep(int numReal, const BodyState& bodies, Kokkos::View<const
   Kokkos::parallel_for(
       "peclet::dem::update_sleep", Kokkos::RangePolicy<CpExec>(space, 0, numReal),
       KOKKOS_LAMBDA(int i) {
-        if (asleep(i))
-          return;  // stays asleep until an explicit wake
+        if (asleep(i)) {  // stays asleep until an explicit wake
+          recordSleeper(i, bodies, pred);
+          return;
+        }
         const float vx = vel(i, 0), vy = vel(i, 1), vz = vel(i, 2);
         const float wx = angVel(i, 0), wy = angVel(i, 1), wz = angVel(i, 2);
         const float r = rad(i);
@@ -236,6 +269,7 @@ inline void updateSleep(int numReal, const BodyState& bodies, Kokkos::View<const
               velOut(i, k) = 0.0f;
               angVelOut(i, k) = 0.0f;
             }
+            recordSleeper(i, bodies, pred);
             c = K;  // saturate the counter
           }
           sleepCounter(i) = static_cast<unsigned char>(c > 255 ? 255 : c);

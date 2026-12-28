@@ -1720,11 +1720,72 @@ inline bool gravityOn(const Particles& P) {
   return P.gravity.x != 0.0f || P.gravity.y != 0.0f || P.gravity.z != 0.0f;
 }
 
-/// Island sleeping: single-GPU statics, gravity on, no external drag.
-template <class Hooks>
-inline bool islandSleepingOn(const Particles& P, bool gravity) {
-  return P.sleepingEnabled && !Hooks::distributed && gravity && !P.extForceActive &&
-         !P.extTorqueActive;
+/// Wake every sleeper and restart the low-motion counters. Costs nothing when no substep has run
+/// with sleeping since the last call.
+inline void wakeAll(Particles& P) {
+  P.sleepStep = false;
+  P.wakeRequested = false;
+  if (!P.mayHaveSleepers)
+    return;
+  Kokkos::deep_copy(CpExec{}, P.asleep, static_cast<unsigned char>(0));
+  Kokkos::deep_copy(CpExec{}, P.sleepCounter, static_cast<unsigned char>(0));
+  P.mayHaveSleepers = false;
+}
+
+/// What the caller did to the bodies since the last substep, as bits.
+enum OutsideChange : int {
+  kLoaded = 1,  ///< a body carries an external force or torque
+  kMoved = 2,   ///< a sleeper's position, orientation, velocity or spin was written
+};
+
+/// Read the outside changes from the data, not from flags of the setters: the forces, positions and
+/// velocities can also be written through the zero-copy views. The predicted state of a sleeper
+/// holds its committed state of the last substep (recordSleeper, sleeping.hpp), so any difference
+/// is a write.
+inline int outsideChanges(const Particles& P) {
+  const Kokkos::View<const float* [3], CpMem> force = P.extForce, torque = P.extTorque;
+  const Kokkos::View<const float* [3], CpMem> pos = P.pos, vel = P.vel, spin = P.angVel;
+  const Kokkos::View<const float* [3], CpMem> pos0 = P.posPred, vel0 = P.velPred,
+                                              spin0 = P.angVelPred;
+  const Kokkos::View<const float* [4], CpMem> quat = P.quat, quat0 = P.quatPred;
+  const Kokkos::View<const unsigned char*, CpMem> asleep = P.asleep;
+  int bits = 0;
+  Kokkos::parallel_reduce(
+      "peclet::dem::outside_changes", Kokkos::RangePolicy<CpExec>(0, P.numReal),
+      KOKKOS_LAMBDA(int i, int& acc) {
+        bool loaded = false;
+        for (int c = 0; c < 3; ++c)
+          loaded = loaded || force(i, c) != 0.0f || torque(i, c) != 0.0f;
+        if (loaded)
+          acc |= kLoaded;
+        if (!asleep(i))
+          return;
+        bool moved = false;
+        for (int c = 0; c < 3; ++c)
+          moved = moved || pos(i, c) != pos0(i, c) || vel(i, c) != vel0(i, c) ||
+                  spin(i, c) != spin0(i, c);
+        for (int c = 0; c < 4; ++c)
+          moved = moved || quat(i, c) != quat0(i, c);
+        if (moved)
+          acc |= kMoved;
+      },
+      Kokkos::BOr<int>(bits));
+  return bits;
+}
+
+/// Decide, before the predictor, whether this single-rank substep runs with island sleeping:
+/// enabled, gravity on and no external force or torque (P.sleepStep). Every sleeper wakes first
+/// when the caller moved one or changed what they rest on, and when the substep runs without
+/// sleeping: that moves every body, and a flag kept through it would freeze a body wherever it is
+/// when sleeping resumes.
+inline void beginSleepStep(Particles& P) {
+  const bool wanted = P.sleepingEnabled && gravityOn(P) && !P.extTorqueActive;
+  const int changes = wanted ? outsideChanges(P) : 0;
+  const bool sleeps = wanted && !(changes & kLoaded);
+  if (!sleeps || P.wakeRequested || (changes & kMoved))
+    wakeAll(P);
+  P.sleepStep = sleeps;
+  P.mayHaveSleepers = P.mayHaveSleepers || sleeps;
 }
 
 /// A frictional wall drives friction even when the body-body material is frictionless.
@@ -1757,7 +1818,7 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   // contacts are excluded from the colouring / sweeps / multilevel hierarchy (their masks were
   // filled by the caller). Empty views leave every colouring bit-identical to the sleeping-off
   // path. The caller has already swapped P.invMass to the effective (sleeper -> 0) inverse mass.
-  const bool sleepOn = islandSleepingOn<Hooks>(P, usePersistPre);
+  const bool sleepOn = !Hooks::distributed && P.sleepStep;
   const Kokkos::View<const unsigned char*, CpMem> mSleep =
       sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.manifoldSleep)
               : Kokkos::View<const unsigned char*, CpMem>();

@@ -26,7 +26,7 @@ default time step.
 ```text
 growth ramp                    updateGrowthScales           (growth_rate > 0)
 predict                        predictVelocity              gravity + gyroscopic + ext. force/torque
-freeze sleepers                freezeAsleep                 (sleeping, |g| > 0, no ext. drive)
+freeze sleepers                beginSleepStep, freezeAsleep (sleeping, |g| > 0, no ext. drive)
 ghosts                         generateGhosts               periodic band = 2 R_max + margin
 broad phase                    findCollisionsArborX / ...Verlet   ArborX BVH over real + ghost
 narrow phase                   detectContacts / detectWallSdf
@@ -415,7 +415,21 @@ out of the colouring, the sweeps and the multilevel hierarchy, so a fully settle
 the broad/narrow-phase floor. A sleeper is given effective inverse mass `immovable_frac` of its own
 (0.01 by default, 0 = exactly immovable) for the solve, which keeps awake–asleep contacts correct
 without waking anything; waking is then a physics decision — a fast approaching neighbour, a change
-in the contact set, a moving wall, and optionally `wake_on_lost_contact`.
+in the contact set, a moving wall, and optionally `wake_on_lost_contact`. The external forces and
+torques are read at the start of every substep (`beginSleepStep`), whether they came through a
+setter or through `get_external_forces_view`: while any body carries one, nothing sleeps, and the
+sleepers wake before the predictor. A substep without sleeping (also `step_hertz`, `step_mpi`) wakes
+every body, so none is left frozen where such a step moved it. All sleepers also wake when the caller
+writes the position, orientation, velocity or spin of one of them (a setter or a zero-copy view;
+found by comparing with the state the last substep left, `outsideChanges`), and when it changes what
+they rest on: gravity, sizes and growth, masses, inertias, shapes, friction, a new wall or plane, the
+position or the surface velocity of a wall. Writing back the same value wakes nothing. A bed with a
+wall that moves in every step therefore does not sleep.
+
+One case stays approximate by design: a neighbour slower than `wake_scale ×` the resting floor
+(`80 dt |g|` by default, 0.78 m/s at `dt` = 1 ms) does not wake a sleeper, which then answers as a
+body `1/immovable_frac` times its mass. Where such slow pushes matter, lower `wake_scale` or `dt`, or
+switch sleeping off.
 
 **Berendsen thermostat** (`applyThermostat`): with `thermostat_tau > 0` the linear and
 angular velocities are rescaled at the end of the step (the packing-annealing protocol uses it). The

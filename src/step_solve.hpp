@@ -145,9 +145,11 @@ inline void demStep(Particles& P) {
   // growth ramp (faithful to CUDA Simulation::step): factor *= exp(rate*dt), capped at 1, then
   // scale = targetScale * factor. (CUDA stores the unscaled target in d_target_scales.)
   if (P.growthFactor != -1.0f && P.growthRate != 0.0f) {
+    const float before = P.growthFactor;
     P.growthFactor *= std::exp(P.growthRate * P.dt);
     if (P.growthFactor > 1.0f)
       P.growthFactor = 1.0f;
+    P.wakeRequested = P.wakeRequested || P.growthFactor != before;  // sleepers would not separate
   }
   if (P.growthFactor > 0.0f)
     updateGrowthScales(P.numReal, P.scale, P.targetScale, P.growthFactor);
@@ -158,17 +160,17 @@ inline void demStep(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
 
+  beginSleepStep(P);
   predictVelocity(P.numReal, P.bodyState(), P.bodyPred(), P.bodyDelta(), P.gravity, P.dt,
                   P.extForce, P.extTorque);
 
-  // Island sleeping (single-GPU statics, opt-in, gravity on, no external drag): freeze the
+  // Island sleeping (single-GPU statics, gravity on, no external force or torque): freeze the
   // currently-asleep bodies so gravity/prediction do not move them; the wake pass + both-asleep
   // exclusion + effective-inverse-mass swap happen after the narrow phase (below). See
   // sleeping.hpp.
   const float gMag =
       std::sqrt(P.gravity.x * P.gravity.x + P.gravity.y * P.gravity.y + P.gravity.z * P.gravity.z);
-  const bool sleepStep =
-      P.sleepingEnabled && gMag > 0.0f && !P.extForceActive && !P.extTorqueActive;
+  const bool sleepStep = P.sleepStep;
   const float sleepVRest = 2.0f * P.dt * gMag;
   if (sleepStep)
     freezeAsleep(P.numReal, P.asleep, P.bodyState(), P.bodyPred());
@@ -266,13 +268,16 @@ inline void demStep(Particles& P) {
   // goes to sleep (velocity zeroed). Runs on the committed velocities + the solve's grounded
   // levels.
   if (sleepStep)
-    updateSleep(P.numReal, P.bodyState(), P.rad, P.groundedLevel, P.sleepState(),
+    updateSleep(P.numReal, P.bodyState(), P.bodyPred(), P.rad, P.groundedLevel, P.sleepState(),
                 P.sleepScale * sleepVRest, P.sleepK);
 
   // Berendsen thermostat at the end of the step (CUDA Simulation::step), tau>0 enables.
-  if (P.thermostatTau > 0.0f && P.dt > 0.0f)
+  if (P.thermostatTau > 0.0f && P.dt > 0.0f) {
     applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
                     P.dt);
+    if (sleepStep)
+      recordSleepers(P.numReal, P.bodyState(), P.bodyPred(), P.asleep);  // it scales velocities
+  }
 }
 
 /// Max pair interpenetration on the *committed* state (faithful to CUDA
@@ -284,6 +289,8 @@ inline float computeOverlaps(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
   P.numParticles = P.numReal;
+  // The probe overwrites the predicted state, in which a write to a sleeper shows.
+  P.wakeRequested = P.wakeRequested || (P.mayHaveSleepers && (outsideChanges(P) & kMoved));
   Kokkos::deep_copy(P.posPred, P.pos);
   Kokkos::deep_copy(P.quatPred, P.quat);
   {

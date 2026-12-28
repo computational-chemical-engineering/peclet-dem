@@ -245,6 +245,7 @@ template <class Law, class Hooks>
 inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, const Law& law,
                          const Hooks& hooks) {
   law.validate(P);
+  wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);
   float minRad = 0.0f;

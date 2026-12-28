@@ -349,8 +349,10 @@ struct Particles {
   // sleeper 100x a grain's mass: stable through the 96k column + violent pour, case3 penetration
   // and the settled-bed freeze both preserved. set_sleeping(immovable_frac=) overrides.
   float sleepImmovableFrac = 0.01f;
-  bool extForceActive = false;   // CFD-DEM drag present -> sleeping disabled this step
-  bool extTorqueActive = false;  // external couple present -> sleeping disabled this step
+  bool extTorqueActive = false;  // set_external_torques until cleared: no sleeping, zeros included
+  bool sleepStep = false;        // this substep runs with sleeping (beginSleepStep decides)
+  bool mayHaveSleepers = false;  // a substep ran with sleeping since the last wakeAll
+  bool wakeRequested = false;    // a setter changed what the sleepers rest on: wake them all next
   // --- Verlet-cached broadphase for the impulse step (single-GPU, non-periodic; see demStep) ---
   // The impulse broadphase rebuilds the ArborX pair list every step; between rebuilds no new pair
   // can appear if no particle has moved more than skin/2 (with the list built at margin + skin).

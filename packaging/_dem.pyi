@@ -307,7 +307,7 @@ class Simulation:
 
     def set_external_forces(self, forces: Annotated[NDArray[numpy.float32], dict(order='C')]) -> None:
         """
-        Set the per-particle external FORCE (e.g. fluid drag; force units, mass x length/time^2) from an (N, 3) array. Applied each step as dv = F*invMass*dt; persists until re-set or cleared.
+        Set the per-particle external FORCE (e.g. fluid drag; force units, mass x length/time^2) from an (N, 3) array. Applied each step as dv = F*invMass*dt; persists until re-set or cleared. While any particle carries a non-zero force there is no sleeping, and particles asleep wake in the step in which it starts.
         """
 
     def clear_external_forces(self) -> None:
@@ -315,7 +315,7 @@ class Simulation:
 
     def set_external_torques(self, torques: Annotated[NDArray[numpy.float32], dict(order='C')]) -> None:
         """
-        Set the per-particle external TORQUE in the WORLD frame from an (N, 3) array (the resolved-CFD-DEM hydrodynamic torque, a magnetic couple, ...). Applied each step in the angular predictor as Euler's equation in the body frame, dw = invI*(tau_body - w x I w)*dt, alongside the gyroscopic term that is already there; persists until re-set or cleared. Only bodies with a finite inertia respond -- a torque on a body whose invInertia is zero is inert, exactly as the gyroscopic term is. Sleeping is disabled while a torque is set, as it is for external forces.
+        Set the per-particle external TORQUE in the WORLD frame from an (N, 3) array (the resolved-CFD-DEM hydrodynamic torque, a magnetic couple, ...). Applied each step in the angular predictor as Euler's equation in the body frame, dw = invI*(tau_body - w x I w)*dt, alongside the gyroscopic term that is already there; persists until re-set or cleared. Only bodies with a finite inertia respond -- a torque on a body whose invInertia is zero is inert, exactly as the gyroscopic term is. There is no sleeping from this call until clear_external_torques, and particles asleep wake.
         """
 
     def clear_external_torques(self) -> None:
@@ -403,7 +403,7 @@ class Simulation:
 
     def get_external_forces_view(self) -> NDArray[numpy.float32]:
         """
-        Zero-copy (N,3) device array of the per-particle external force (NumPy view on host, DLPack/CuPy on GPU) — write fluid drag here directly to avoid a host round-trip.
+        Zero-copy (N,3) device array of the per-particle external force (NumPy view on host, DLPack/CuPy on GPU) — write fluid drag here directly to avoid a host round-trip. A non-zero force written here wakes sleeping particles, as set_external_forces does. Take the view again before each write: a step that enlarges the particle arrays (the first one always) leaves an earlier view on the old memory.
         """
 
     def get_inv_mass_view(self) -> NDArray[numpy.float32]:
@@ -473,7 +473,7 @@ class Simulation:
 
     def set_sleeping(self, enabled: bool, threshold_scale: float = 2.0, consecutive: int = 64, wake_scale: float = 40.0, wake_on_lost_contact: bool = False, immovable_frac: float = 0.009999999776482582) -> None:
         """
-        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity and no external force. The distributed step (step_mpi) has no sleeping, on any number of ranks: nothing falls asleep there, and the first step_mpi of a simulation with gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) silences it).
+        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity; while any particle carries an external force or torque nothing sleeps and particles asleep wake. They also wake when their state, their size or what they rest on is changed from outside (gravity, a wall, friction, ...); a wall moved in every step keeps the bed awake. A neighbour slower than wake_scale x the floor (80 dt |g| by default) does not wake a sleeper, which then acts as 1/immovable_frac times heavier: lower wake_scale, or switch sleeping off, where slow pushes matter. The distributed step (step_mpi) has no sleeping, on any number of ranks: nothing falls asleep there, and the first step_mpi of a simulation with gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) silences it).
         """
 
     @property

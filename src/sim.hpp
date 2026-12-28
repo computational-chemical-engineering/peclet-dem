@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <Kokkos_Core.hpp>
 #include <map>
@@ -162,31 +163,23 @@ class Simulation : public ShapeRegistry {
   }
 
   void setDomain(float lx, float ly, float lz, bool px, bool py, bool pz) {
-    P_.domain = Domain{F3{0, 0, 0}, F3{lx, ly, lz}, F3{lx, ly, lz}, px, py, pz};
-    P_.skin = 0.1f * P_.globalScale;
+    setDomainCanonical(F3{lx, ly, lz}, F3{0, 0, 0}, px, py, pz);
   }
   // CUDA Simulation::set_domain(min, max): arbitrary origin; keeps the current periodicity flags.
   void setDomainMinMax(F3 mn, F3 mx) {
-    P_.domain = Domain{mn,
-                       mx,
-                       F3{mx.x - mn.x, mx.y - mn.y, mx.z - mn.z},
-                       P_.domain.periodic_x,
-                       P_.domain.periodic_y,
-                       P_.domain.periodic_z};
+    replaceDomain(Domain{mn, mx, F3{mx.x - mn.x, mx.y - mn.y, mx.z - mn.z}, P_.domain.periodic_x,
+                         P_.domain.periodic_y, P_.domain.periodic_z});
     P_.skin = 0.1f * P_.globalScale;
   }
   void enablePeriodicity(bool x, bool y, bool z) {
-    P_.domain.periodic_x = x;
-    P_.domain.periodic_y = y;
-    P_.domain.periodic_z = z;
+    replaceDomain(Domain{P_.domain.min, P_.domain.max, P_.domain.size, x, y, z});
   }
   // The suite-canonical domain quartet (suite/docs/NAMING.md 1.1): `origin` is the lower corner,
   // `extent` the SIZE, `periodic` the per-axis flags — the same four names flow, voro and the AMR
   // octree use. `setDomainCanonical` is what the keyword form of `set_domain` binds to.
   void setDomainCanonical(F3 extent, F3 origin, bool px, bool py, bool pz) {
-    P_.domain = Domain{origin, F3{origin.x + extent.x, origin.y + extent.y, origin.z + extent.z},
-                       extent, px,
-                       py,     pz};
+    replaceDomain(Domain{origin, F3{origin.x + extent.x, origin.y + extent.y, origin.z + extent.z},
+                         extent, px, py, pz});
     P_.skin = 0.1f * P_.globalScale;
   }
   std::tuple<float, float, float> domainOrigin() const {
@@ -198,7 +191,10 @@ class Simulation : public ShapeRegistry {
   std::tuple<bool, bool, bool> domainPeriodic() const {
     return {P_.domain.periodic_x, P_.domain.periodic_y, P_.domain.periodic_z};
   }
-  void setGravity(float gx, float gy, float gz) { P_.gravity = F3{gx, gy, gz}; }
+  void setGravity(float gx, float gy, float gz) {
+    P_.wakeRequested = P_.wakeRequested || differs(P_.gravity, F3{gx, gy, gz});
+    P_.gravity = F3{gx, gy, gz};
+  }
   std::tuple<float, float, float> gravity() const {
     return {P_.gravity.x, P_.gravity.y, P_.gravity.z};
   }
@@ -375,6 +371,7 @@ class Simulation : public ShapeRegistry {
     demStepHertz(P_, P_.dt, substeps, skin_frac);
   }
   void setGlobalScale(float s) {
+    P_.wakeRequested = P_.wakeRequested || s != P_.globalScale;
     P_.globalScale = s;
     P_.skin = 0.1f * s;
   }
@@ -400,6 +397,7 @@ class Simulation : public ShapeRegistry {
   // (raising the position iterations 4,4 -> 24,12 and halving dt changed the measured leakage not
   // at all). Set a non-zero friction here for any deep bed.
   void setMaterialParams(float restitution_normal, float restitution_tangent, float friction) {
+    P_.wakeRequested = P_.wakeRequested || friction != P_.frictionDynamic;
     P_.restitutionNormal = restitution_normal;
     P_.frictionDynamic = friction;
     P_.restitutionTangent = restitution_tangent;  // Walton beta (impact law, cone-clamped)
@@ -413,6 +411,7 @@ class Simulation : public ShapeRegistry {
     for (int i = 0; i < P_.numReal && i < (int)ids.size(); ++i)
       h(i) = static_cast<unsigned char>(ids[i]);
     Kokkos::deep_copy(P_.materialId, h);
+    P_.wakeRequested = true;
   }
   /// Set the symmetric pair material (restitution, friction) for material ids (a, b). The first
   /// call allocates the pair table, initialised from the current global material for every pair.
@@ -436,6 +435,7 @@ class Simulation : public ShapeRegistry {
       h((xy.first * kMaxMaterials + xy.second) * 2 + 1) = friction;
     }
     Kokkos::deep_copy(P_.pairMaterials, h);
+    P_.wakeRequested = true;
   }
   /// Give an SDF wall a material id so particle-wall (e, mu) also resolves via the pair table.
   void setWallMaterialId(int wid, int mat) {
@@ -444,6 +444,7 @@ class Simulation : public ShapeRegistry {
     auto h = Kokkos::create_mirror_view(P_.walls);
     Kokkos::deep_copy(h, P_.walls);
     h(wid).materialId = mat;
+    P_.wakeRequested = true;
     Kokkos::deep_copy(P_.walls, h);
   }
   void addPlane(float px, float py, float pz, float nx, float ny, float nz) {
@@ -452,6 +453,7 @@ class Simulation : public ShapeRegistry {
     if (P_.numPlanes < static_cast<int>(P_.planes.extent(0)))
       h(P_.numPlanes++) = PlaneP{F3{px, py, pz}, F3{nx, ny, nz}};
     Kokkos::deep_copy(P_.planes, h);
+    P_.wakeRequested = true;
   }
 
   // Add a static, world-space SDF wall/container the grains collide against (a drum barrel, hopper,
@@ -507,9 +509,12 @@ class Simulation : public ShapeRegistry {
   void setWallVelocity(int wallIndex, F3 linVel, F3 angVel, F3 center) {
     if (wallIndex < 0 || wallIndex >= static_cast<int>(wallsHost_.size()))
       throw std::runtime_error("setWallVelocity: wall index out of range");
-    wallsHost_[wallIndex].linVel = linVel;
-    wallsHost_[wallIndex].angVel = angVel;
-    wallsHost_[wallIndex].center = center;
+    WallSdf& w = wallsHost_[wallIndex];
+    P_.wakeRequested = P_.wakeRequested || differs(w.linVel, linVel) || differs(w.angVel, angVel) ||
+                       differs(w.center, center);
+    w.linVel = linVel;
+    w.angVel = angVel;
+    w.center = center;
     uploadWalls();
   }
 
@@ -540,8 +545,10 @@ class Simulation : public ShapeRegistry {
     W.translation = peclet::core::Vec3<float>{translation.x, translation.y, translation.z};
     W.rotation = peclet::core::Quat<float>{qx, qy, qz, qw};
     W.scale = 1.0f;
-    wallNodesHost_[(std::size_t)root].transform =
-        g::SceneBuilder<float>::composeTransform(W, it->second);
+    g::Transform<float>& placed = wallNodesHost_[(std::size_t)root].transform;
+    const g::Transform<float> old = placed;
+    placed = g::SceneBuilder<float>::composeTransform(W, it->second);
+    P_.wakeRequested = P_.wakeRequested || std::memcmp(&old, &placed, sizeof(old)) != 0;
     auto hn = Kokkos::create_mirror_view(P_.wallNodes);
     for (std::size_t i = 0; i < wallNodesHost_.size(); ++i)
       hn(i) = wallNodesHost_[i];
@@ -588,6 +595,8 @@ class Simulation : public ShapeRegistry {
     P_.hertzNumPairs = -1;  // particle indices changed: invalidate the hertz pair cache
     P_.hertzPrevCount = 0;
     P_.prevPairCount = 0;  // stale persistent-pair ledger must not warm-start the new set
+    P_.impNumPairs = -1;   // the Verlet-skin pair list belongs to the old set
+    P_.wakeRequested = true;
 #ifdef PECLET_DEM_MPI
     mpiGidsGlobal_ = false;  // new particle set -> re-base the global ids at the next stepMpi
 #endif
@@ -635,6 +644,7 @@ class Simulation : public ShapeRegistry {
       sc(i) = s;
     Kokkos::deep_copy(P_.scale, sc);
     Kokkos::deep_copy(P_.targetScale, P_.scale);
+    P_.wakeRequested = true;
   }
   // per-particle scales (growth target): flat [n]. scale starts at target (growth factor applies in
   // step).
@@ -644,6 +654,7 @@ class Simulation : public ShapeRegistry {
       tsc(i) = s[i];
     Kokkos::deep_copy(P_.targetScale, tsc);
     Kokkos::deep_copy(P_.scale, P_.targetScale);
+    P_.wakeRequested = true;
   }
   void setVelocities(const std::vector<float>& v) {
     auto vel = Kokkos::create_mirror_view(P_.vel);
@@ -717,12 +728,14 @@ class Simulation : public ShapeRegistry {
       h(i, 2) = ii[3 * i + 2];
     }
     Kokkos::deep_copy(P_.invInertia, h);
+    P_.wakeRequested = true;
   }
   void setInvMass(const std::vector<float>& im) {
     auto h = Kokkos::create_mirror_view(P_.invMass);
     for (int i = 0; i < P_.numReal && i < (int)im.size(); ++i)
       h(i) = im[i];
     Kokkos::deep_copy(P_.invMass, h);
+    P_.wakeRequested = true;
   }
   std::vector<float> getAngularVelocities() const {
     return peclet::core::toVector(
@@ -742,6 +755,7 @@ class Simulation : public ShapeRegistry {
     P_.growthRate = rate;
     if (P_.growthFactor > 0.0f)
       updateGrowthScales(P_.numReal, P_.scale, P_.targetScale, P_.growthFactor);
+    P_.wakeRequested = true;
   }
   float growthFactor() const { return P_.growthFactor; }
   float getGrowthRate() const { return P_.growthRate; }
@@ -910,10 +924,10 @@ class Simulation : public ShapeRegistry {
   /// True ONCE, on rank 0: sleeping would act on this simulation on one rank (the condition of
   /// demStep) and the distributed step has no sleeping. The binding turns it into a warning.
   bool takeSleepingNotice() {
-    const F3 g = P_.gravity;
-    const bool wouldSleep = P_.sleepingEnabled && (g.x != 0.0f || g.y != 0.0f || g.z != 0.0f) &&
-                            !P_.extForceActive && !P_.extTorqueActive;
-    if (!wouldSleep || sleepingNoticeGiven_ || halo_->rank() != 0)
+    if (sleepingNoticeGiven_ || halo_->rank() != 0)
+      return false;
+    if (!P_.sleepingEnabled || !gravityOn(P_) || P_.extTorqueActive ||
+        (outsideChanges(P_) & kLoaded))
       return false;
     sleepingNoticeGiven_ = true;
     return true;
@@ -1234,6 +1248,15 @@ class Simulation : public ShapeRegistry {
           std::to_string(size) + " ranks and " + who +
           " would move each rank's particles as if they were alone; " + instead);
 #endif
+  }
+  /// Every domain setter ends here: a sleeper may rest on the periodic image of a grain, so a new
+  /// box or new periodicity wakes the bed.
+  void replaceDomain(const Domain& d) {
+    const Domain& old = P_.domain;
+    P_.wakeRequested = P_.wakeRequested || differs(old.min, d.min) || differs(old.max, d.max) ||
+                       old.periodic_x != d.periodic_x || old.periodic_y != d.periodic_y ||
+                       old.periodic_z != d.periodic_z;
+    P_.domain = d;
   }
   // (Re)upload just the small WallSdf array (velocity fields change every step for a vibrating
   // wall; the grid samples are uploaded once in addSdfWall).
