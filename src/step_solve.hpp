@@ -233,8 +233,8 @@ inline void demStep(Particles& P) {
   reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot);
   const int nm = readInt(P.manifoldCount);
 
-  // Island sleeping: wake any sleeper actually disturbed (fast approaching neighbour, moving wall,
-  // or a change in its contact set), then flag the frozen (both-asleep) manifolds/contacts and give
+  // Island sleeping: wake any sleeper actually disturbed (fast approaching neighbour, or a
+  // change in its contact set), then flag the frozen (both-asleep) manifolds/contacts and give
   // every sleeper effective inverse mass 0 for the solve. Swapping P.invMass -> P.invMassEff makes
   // a sleeper immovable everywhere in the driver (both-asleep constraints become no-ops; the
   // exclusion just skips their now-wasted colouring/sweeps/hierarchy work), so the solve is
@@ -276,7 +276,7 @@ inline void demStep(Particles& P) {
     applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
                     P.dt);
     if (sleepStep)
-      recordSleepers(P.numReal, P.bodyState(), P.bodyPred(), P.asleep);  // it scales velocities
+      recordBodies(P.numReal, P.bodyState(), P.bodyPred());  // it scales velocities
   }
 }
 
@@ -289,7 +289,7 @@ inline float computeOverlaps(Particles& P) {
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
   P.numParticles = P.numReal;
-  // The probe overwrites the predicted state, in which a write to a sleeper shows.
+  // The probe overwrites the predicted state, in which a write shows (outsideChanges).
   P.wakeRequested = P.wakeRequested || (P.mayHaveSleepers && (outsideChanges(P) & kMoved));
   Kokkos::deep_copy(P.posPred, P.pos);
   Kokkos::deep_copy(P.quatPred, P.quat);

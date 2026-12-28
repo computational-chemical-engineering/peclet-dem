@@ -263,12 +263,12 @@ class Simulation : public ShapeRegistry {
   /// heavy but not perfectly rigid), so an awake body wedged between sleepers relieves against them
   /// instead of the PGS normal impulse diverging; its velocity is re-zeroed each substep so no
   /// momentum accumulates. It wakes only when disturbed (fast approaching neighbour, contact-set
-  /// change, moving wall).
-  /// Requires gravity on and no external (CFD-DEM drag) force; not part of the distributed step
-  /// (takeSleepingNotice).
-  /// wake_on_lost_contact additionally wakes a sleeper whose support disappeared (rule (b));
-  /// immovable_frac is the sleeper's effective inverse-mass fraction in the solve (0 = exactly
-  /// immovable; the default 0.01 keeps it 100x a grain's mass but not infinitely rigid).
+  /// change).
+  /// Requires gravity on, no external (CFD-DEM drag) force and no wall with a surface velocity; not
+  /// part of the distributed step (takeSleepingNotice). wake_on_lost_contact additionally wakes a
+  /// sleeper whose support disappeared (rule (b)); immovable_frac is the sleeper's effective
+  /// inverse-mass fraction in the solve (0 = exactly immovable; the default 0.01 keeps it 100x a
+  /// grain's mass but not infinitely rigid).
   void setSleeping(bool enabled, float threshold_scale = 2.0f, int consecutive = 64,
                    float wake_scale = 40.0f, bool wake_on_lost_contact = false,
                    float immovable_frac = 0.01f) {
@@ -406,12 +406,7 @@ class Simulation : public ShapeRegistry {
   /// setPairMaterial. Ids default to 0; without any setPairMaterial call the global material
   /// applies everywhere.
   void setMaterialIds(const std::vector<int>& ids) {
-    auto h = Kokkos::create_mirror_view(P_.materialId);
-    Kokkos::deep_copy(h, P_.materialId);
-    for (int i = 0; i < P_.numReal && i < (int)ids.size(); ++i)
-      h(i) = static_cast<unsigned char>(ids[i]);
-    Kokkos::deep_copy(P_.materialId, h);
-    P_.wakeRequested = true;
+    P_.wakeRequested = assignBodies(P_.materialId, ids) || P_.wakeRequested;
   }
   /// Set the symmetric pair material (restitution, friction) for material ids (a, b). The first
   /// call allocates the pair table, initialised from the current global material for every pair.
@@ -515,6 +510,9 @@ class Simulation : public ShapeRegistry {
     w.linVel = linVel;
     w.angVel = angVel;
     w.center = center;
+    P_.wallMoves = std::any_of(wallsHost_.begin(), wallsHost_.end(), [](const WallSdf& wall) {
+      return differs(wall.linVel, F3{}) || differs(wall.angVel, F3{});
+    });
     uploadWalls();
   }
 
@@ -639,22 +637,13 @@ class Simulation : public ShapeRegistry {
     Kokkos::deep_copy(P_.targetScale, P_.scale);  // unscaled growth target = the set scale
   }
   void setScalesUniform(float s) {
-    auto sc = Kokkos::create_mirror_view(P_.scale);
-    for (int i = 0; i < P_.numReal; ++i)
-      sc(i) = s;
-    Kokkos::deep_copy(P_.scale, sc);
-    Kokkos::deep_copy(P_.targetScale, P_.scale);
-    P_.wakeRequested = true;
+    setScales(std::vector<float>(static_cast<std::size_t>(P_.numReal), s));
   }
   // per-particle scales (growth target): flat [n]. scale starts at target (growth factor applies in
   // step).
   void setScales(const std::vector<float>& s) {
-    auto tsc = Kokkos::create_mirror_view(P_.targetScale);
-    for (int i = 0; i < P_.numReal && i < (int)s.size(); ++i)
-      tsc(i) = s[i];
-    Kokkos::deep_copy(P_.targetScale, tsc);
+    P_.wakeRequested = assignBodies(P_.targetScale, s) || P_.wakeRequested;
     Kokkos::deep_copy(P_.scale, P_.targetScale);
-    P_.wakeRequested = true;
   }
   void setVelocities(const std::vector<float>& v) {
     auto vel = Kokkos::create_mirror_view(P_.vel);
@@ -731,11 +720,7 @@ class Simulation : public ShapeRegistry {
     P_.wakeRequested = true;
   }
   void setInvMass(const std::vector<float>& im) {
-    auto h = Kokkos::create_mirror_view(P_.invMass);
-    for (int i = 0; i < P_.numReal && i < (int)im.size(); ++i)
-      h(i) = im[i];
-    Kokkos::deep_copy(P_.invMass, h);
-    P_.wakeRequested = true;
+    P_.wakeRequested = assignBodies(P_.invMass, im) || P_.wakeRequested;
   }
   std::vector<float> getAngularVelocities() const {
     return peclet::core::toVector(
@@ -748,6 +733,7 @@ class Simulation : public ShapeRegistry {
   // growth: factor *= exp(rate*dt) per step (capped at 1); new_factor<0 keeps/initialises (0.01 if
   // inactive).
   void setGrowthParams(float rate, float new_factor) {
+    const float before = P_.growthFactor == -1.0f ? 1.0f : P_.growthFactor;  // -1: full size
     if (P_.growthFactor == -1.0f)
       P_.growthFactor = (new_factor > 0.0f) ? new_factor : 0.01f;
     else if (new_factor > 0.0f)
@@ -755,7 +741,7 @@ class Simulation : public ShapeRegistry {
     P_.growthRate = rate;
     if (P_.growthFactor > 0.0f)
       updateGrowthScales(P_.numReal, P_.scale, P_.targetScale, P_.growthFactor);
-    P_.wakeRequested = true;
+    P_.wakeRequested = P_.wakeRequested || P_.growthFactor != before;
   }
   float growthFactor() const { return P_.growthFactor; }
   float getGrowthRate() const { return P_.growthRate; }
@@ -926,8 +912,7 @@ class Simulation : public ShapeRegistry {
   bool takeSleepingNotice() {
     if (sleepingNoticeGiven_ || halo_->rank() != 0)
       return false;
-    if (!P_.sleepingEnabled || !gravityOn(P_) || P_.extTorqueActive ||
-        (outsideChanges(P_) & kLoaded))
+    if (!sleepingWanted(P_) || (outsideChanges(P_) & kLoaded))
       return false;
     sleepingNoticeGiven_ = true;
     return true;
@@ -1248,6 +1233,21 @@ class Simulation : public ShapeRegistry {
           std::to_string(size) + " ranks and " + who +
           " would move each rank's particles as if they were alone; " + instead);
 #endif
+  }
+  /// Write `values` into the first rows of a per-body array; true if one of them is new.
+  template <class V, class T>
+  bool assignBodies(const Kokkos::View<V*, CpMem>& view, const std::vector<T>& values) const {
+    auto h = Kokkos::create_mirror_view(view);
+    Kokkos::deep_copy(h, view);
+    bool changed = false;
+    for (int i = 0; i < P_.numReal && i < (int)values.size(); ++i) {
+      const V value = static_cast<V>(values[i]);
+      changed = changed || h(i) != value;
+      h(i) = value;
+    }
+    if (changed)
+      Kokkos::deep_copy(view, h);
+    return changed;
   }
   /// Every domain setter ends here: a sleeper may rest on the periodic image of a grain, so a new
   /// box or new periodicity wakes the bed.

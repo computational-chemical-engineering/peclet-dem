@@ -1735,20 +1735,19 @@ inline void wakeAll(Particles& P) {
 /// What the caller did to the bodies since the last substep, as bits.
 enum OutsideChange : int {
   kLoaded = 1,  ///< a body carries an external force or torque
-  kMoved = 2,   ///< a sleeper's position, orientation, velocity or spin was written
+  kMoved = 2,   ///< a body's position, orientation, velocity or spin was written
 };
 
 /// Read the outside changes from the data, not from flags of the setters: the forces, positions and
-/// velocities can also be written through the zero-copy views. The predicted state of a sleeper
-/// holds its committed state of the last substep (recordSleeper, sleeping.hpp), so any difference
-/// is a write.
+/// velocities can also be written through the zero-copy views. The predicted state of a body holds
+/// its committed state of the last substep (recordBody, sleeping.hpp) if that ran with sleeping, so
+/// any difference is a write. All bodies count, also the awake ones: a sleeper may rest on one.
 inline int outsideChanges(const Particles& P) {
   const Kokkos::View<const float* [3], CpMem> force = P.extForce, torque = P.extTorque;
   const Kokkos::View<const float* [3], CpMem> pos = P.pos, vel = P.vel, spin = P.angVel;
   const Kokkos::View<const float* [3], CpMem> pos0 = P.posPred, vel0 = P.velPred,
                                               spin0 = P.angVelPred;
   const Kokkos::View<const float* [4], CpMem> quat = P.quat, quat0 = P.quatPred;
-  const Kokkos::View<const unsigned char*, CpMem> asleep = P.asleep;
   int bits = 0;
   Kokkos::parallel_reduce(
       "peclet::dem::outside_changes", Kokkos::RangePolicy<CpExec>(0, P.numReal),
@@ -1758,8 +1757,6 @@ inline int outsideChanges(const Particles& P) {
           loaded = loaded || force(i, c) != 0.0f || torque(i, c) != 0.0f;
         if (loaded)
           acc |= kLoaded;
-        if (!asleep(i))
-          return;
         bool moved = false;
         for (int c = 0; c < 3; ++c)
           moved = moved || pos(i, c) != pos0(i, c) || vel(i, c) != vel0(i, c) ||
@@ -1773,13 +1770,20 @@ inline int outsideChanges(const Particles& P) {
   return bits;
 }
 
-/// Decide, before the predictor, whether this single-rank substep runs with island sleeping:
-/// enabled, gravity on and no external force or torque (P.sleepStep). Every sleeper wakes first
-/// when the caller moved one or changed what they rest on, and when the substep runs without
+/// Whether the settings allow island sleeping: enabled, gravity on, no external torques and no wall
+/// with a surface velocity. A moving wall is a load on the whole bed: the grains it drives carry
+/// the ones above them, often slower than the speed that wakes a sleeper.
+inline bool sleepingWanted(const Particles& P) {
+  return P.sleepingEnabled && gravityOn(P) && !P.extTorqueActive && !P.wallMoves;
+}
+
+/// Decide, before the predictor, whether this single-rank substep runs with island sleeping
+/// (P.sleepStep): wanted, and no body carries an external force or torque. Every sleeper wakes
+/// first when the caller moved one or changed what they rest on, and when the substep runs without
 /// sleeping: that moves every body, and a flag kept through it would freeze a body wherever it is
 /// when sleeping resumes.
 inline void beginSleepStep(Particles& P) {
-  const bool wanted = P.sleepingEnabled && gravityOn(P) && !P.extTorqueActive;
+  const bool wanted = sleepingWanted(P);
   const int changes = wanted ? outsideChanges(P) : 0;
   const bool sleeps = wanted && !(changes & kLoaded);
   if (!sleeps || P.wakeRequested || (changes & kMoved))

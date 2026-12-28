@@ -47,7 +47,8 @@ particles of their own rank, so after `init_mpi` on more than one rank they rais
 (on one rank they are allowed and unchanged). `relax` has no distributed counterpart: relax a packing
 on one rank before `init_mpi`. Island sleeping (`set_sleeping`, on by default) is not part of the
 distributed step; the first `step_mpi` of a simulation with gravity and sleeping on says so in one
-warning on rank 0 (`set_sleeping(False)` silences it). The thermostat (`set_thermostat`; the same
+warning on rank 0 (`set_sleeping(False)` silences it). Warnings of `step_mpi` come after its steps, so
+a filter that turns them into errors leaves no rank waiting. The thermostat (`set_thermostat`; the same
 arguments on every rank) uses the temperature of the whole system: kinetic energies and particle
 counts are summed over the ranks in every substep. One thing differs from one rank without an error
 or a message: `compute_overlaps()` measures this rank's own particles only, so a pair across a rank

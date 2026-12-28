@@ -674,7 +674,7 @@ NB_MODULE(_dem, m) {
           "lin_vel in length/time units, ang_vel in 1/time (radians per time), center in length "
           "units (felt "
           "by grains in contact even though the geometry is static). Cheap; call every step for a "
-          "vibrating wall.")
+          "vibrating wall. While it is not zero for some wall, nothing sleeps (set_sleeping).")
       .def(
           "set_wall_transform",
           [](Simulation& s, int wall_index, F3Arg translation, std::array<float, 4> quat) {
@@ -969,11 +969,15 @@ NB_MODULE(_dem, m) {
           "additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's "
           "effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity; "
           "while any particle carries an external force or torque nothing sleeps and particles "
-          "asleep wake. They also wake when their state, their size or what they rest on is "
-          "changed from outside (gravity, a wall, friction, ...); a wall moved in every step keeps "
-          "the bed awake. A neighbour slower than wake_scale x the floor (80 dt |g| by default) "
-          "does not wake a sleeper, which then acts as 1/immovable_frac times heavier: lower "
-          "wake_scale, or switch sleeping off, where slow pushes matter. The distributed step "
+          "asleep wake, so a bed under a gas stays awake for as long as any drag is not exactly "
+          "zero. They also wake when the state of a particle, its size or what they rest on is "
+          "changed from outside (gravity, the domain, a wall, friction, ...); while a wall has a "
+          "surface velocity, or is moved in every step, the bed stays awake. A neighbour slower "
+          "than wake_scale x the floor (80 dt |g| by default) does not wake a sleeper, which then "
+          "acts as 1/immovable_frac times heavier; a faster one wakes only the particle it meets, "
+          "so a hit does not travel through a row of touching sleepers, whatever wake_scale is. "
+          "Use set_sleeping(False) where slow pushes, or pushes through a pile, matter. The "
+          "distributed step "
           "(step_mpi) has no sleeping, on any number "
           "of ranks: nothing falls asleep there, and the first step_mpi of a simulation with "
           "gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) "

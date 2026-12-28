@@ -406,30 +406,38 @@ there is legitimately retractable).
 periodic axes and commits it with the integrated orientation. The velocity is **not** re-derived
 from the position change — it was already set in §4/§5.
 
-**Island sleeping** (`src/sleeping.hpp`, `set_sleeping(...)`, default **on**; requires gravity and
-no external force/torque). It is not part of the distributed step: under `step_mpi` nothing falls
+**Island sleeping** (`src/sleeping.hpp`, `set_sleeping(...)`, default **on**; requires gravity,
+no external force/torque and no wall with a surface velocity). It is not part of the distributed step: under `step_mpi` nothing falls
 asleep, and the first call says so once, on rank 0. A grounded real body whose motion stayed below
 `threshold_scale ×` the resting floor for `consecutive` substeps is put to sleep (velocity zeroed,
 integration skipped). A manifold with both endpoints asleep (a static wall counts as asleep) drops
 out of the colouring, the sweeps and the multilevel hierarchy, so a fully settled bed collapses to
 the broad/narrow-phase floor. A sleeper is given effective inverse mass `immovable_frac` of its own
 (0.01 by default, 0 = exactly immovable) for the solve, which keeps awake–asleep contacts correct
-without waking anything; waking is then a physics decision — a fast approaching neighbour, a change
-in the contact set, a moving wall, and optionally `wake_on_lost_contact`. The external forces and
+without waking anything; waking is then a physics decision — a fast approaching neighbour, and
+optionally a lost contact (`wake_on_lost_contact`). The external forces and
 torques are read at the start of every substep (`beginSleepStep`), whether they came through a
 setter or through `get_external_forces_view`: while any body carries one, nothing sleeps, and the
 sleepers wake before the predictor. A substep without sleeping (also `step_hertz`, `step_mpi`) wakes
 every body, so none is left frozen where such a step moved it. All sleepers also wake when the caller
-writes the position, orientation, velocity or spin of one of them (a setter or a zero-copy view;
-found by comparing with the state the last substep left, `outsideChanges`), and when it changes what
-they rest on: gravity, sizes and growth, masses, inertias, shapes, friction, a new wall or plane, the
-position or the surface velocity of a wall. Writing back the same value wakes nothing. A bed with a
-wall that moves in every step therefore does not sleep.
+writes the position, orientation, velocity or spin of any body, asleep or awake (a setter or a
+zero-copy view; found by comparing with the state the last substep left, `outsideChanges`), and when
+it changes what they rest on: gravity, the domain and its periodicity, sizes and growth, masses,
+inertias, shapes, friction, a new wall or plane, the position or the surface velocity of a wall.
+Writing back the present state, gravity, domain, scales, inverse masses, material ids or growth
+factor wakes nothing. While a wall has a surface velocity (`set_wall_velocity`) nothing sleeps, and a
+bed with a wall that is moved in every step does not sleep either.
+
+In a coupled run the drag is such a force: the bed stays awake as long as any grain carries a force
+that is not exactly zero. After a run with gas it therefore does not sleep until
+`clear_external_forces`.
 
 One case stays approximate by design: a neighbour slower than `wake_scale ×` the resting floor
 (`80 dt |g|` by default, 0.78 m/s at `dt` = 1 ms) does not wake a sleeper, which then answers as a
-body `1/immovable_frac` times its mass. Where such slow pushes matter, lower `wake_scale` or `dt`, or
-switch sleeping off.
+body `1/immovable_frac` times its mass. A faster one wakes the grain it meets and no other, so a hit
+does not travel through touching sleepers: a row of five on a floor (friction 0.1), hit at its end at
+2 m/s, stays where it is instead of sliding 0.45 grain diameters, for any `wake_scale`. Where slow
+pushes, or a push through a row or a pile, matter, use `set_sleeping(False)`.
 
 **Berendsen thermostat** (`applyThermostat`): with `thermostat_tau > 0` the linear and
 angular velocities are rescaled at the end of the step (the packing-annealing protocol uses it). The

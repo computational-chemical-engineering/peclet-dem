@@ -117,9 +117,7 @@ struct Particles {
   }
   PairLedger pairLedger() const { return {pairKeys, lambdaAcc, lambdaT, restBank, restVPeak}; }
   ColorScratch colorScratch() const { return {bodyWinner, bodyColorMask}; }
-  SleepState sleepState() const {
-    return {asleep, sleepCounter, sleepMovingWall, sleepCurCount, sleepPrevCount};
-  }
+  SleepState sleepState() const { return {asleep, sleepCounter, sleepCurCount, sleepPrevCount}; }
   CarriedColors prevContactColors() const {
     return {prevContactKeys, prevContactColor, posPrevContactCount};
   }
@@ -319,13 +317,11 @@ struct Particles {
   // --- island sleeping / freezing (single-GPU statics path; see sleeping.hpp) ---
   // Per-REAL-body asleep flag + low-motion counter; effective inverse mass for the solve (asleep
   // bodies + their ghosts -> 0, swapped in for the solve so a sleeper is immovable); the
-  // moving-wall "never sleep" flag + this-substep live contact count (contact-set-change wake); the
-  // stored count. Per-manifold / per-contact "both endpoints asleep" masks exclude a frozen island
-  // from the colouring / sweeps / multilevel hierarchy (the ledger still carries their force
-  // network).
+  // this-substep live contact count (contact-set-change wake) + the stored count. Per-manifold /
+  // per-contact "both endpoints asleep" masks exclude a frozen island from the colouring / sweeps /
+  // multilevel hierarchy (the ledger still carries their force network).
   Kokkos::View<unsigned char*, CpMem> asleep;
   Kokkos::View<unsigned char*, CpMem> sleepCounter;
-  Kokkos::View<unsigned char*, CpMem> sleepMovingWall;
   Kokkos::View<int*, CpMem> sleepCurCount;
   Kokkos::View<int*, CpMem> sleepPrevCount;
   Kokkos::View<float*, CpMem> invMassEff;
@@ -350,6 +346,7 @@ struct Particles {
   // and the settled-bed freeze both preserved. set_sleeping(immovable_frac=) overrides.
   float sleepImmovableFrac = 0.01f;
   bool extTorqueActive = false;  // set_external_torques until cleared: no sleeping, zeros included
+  bool wallMoves = false;        // a wall has a surface velocity (set_wall_velocity): no sleeping
   bool sleepStep = false;        // this substep runs with sleeping (beginSleepStep decides)
   bool mayHaveSleepers = false;  // a substep ran with sleeping since the last wakeAll
   bool wakeRequested = false;    // a setter changed what the sleepers rest on: wake them all next
@@ -567,7 +564,6 @@ struct Particles {
     bodyColorMask = Kokkos::View<std::uint64_t*, CpMem>("bodyColorMask", cap);
     asleep = Kokkos::View<unsigned char*, CpMem>("asleep", cap);
     sleepCounter = Kokkos::View<unsigned char*, CpMem>("sleepCounter", cap);
-    sleepMovingWall = Kokkos::View<unsigned char*, CpMem>("sleepMovingWall", cap);
     sleepCurCount = Kokkos::View<int*, CpMem>("sleepCurCount", cap);
     sleepPrevCount = Kokkos::View<int*, CpMem>("sleepPrevCount", cap);
     invMassEff = Kokkos::View<float*, CpMem>("invMassEff", cap);
@@ -693,7 +689,6 @@ struct Particles {
     // lockstep so a future ghost-slot consumer cannot reintroduce the same class of bug.
     Kokkos::resize(asleep, newCap);
     Kokkos::resize(sleepCounter, newCap);
-    Kokkos::resize(sleepMovingWall, newCap);
     // The rest of the capacity-sized per-body arrays. These were the LAST twelve left behind, and
     // the same class of bug as materialId above: every one of them is written up to numParticles
     // (or numReal) by some kernel, so any that keeps the pre-growth extent is an out-of-bounds

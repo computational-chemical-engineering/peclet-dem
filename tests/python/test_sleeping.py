@@ -279,3 +279,82 @@ def test_sleeper_on_a_periodic_image_falls_when_the_image_goes(change):
         ends.append(_state(s))
     assert ends[1][3, 2] < z0 - 3e-3, "without sleeping it must fall"
     assert np.abs(ends[0] - ends[1]).max() < 1e-4  # the order of the contacts may differ
+
+
+def test_a_slow_belt_carries_a_pile():
+    """Four spheres and a fifth on top of them on a wall whose surface moves at 0.03 m/s, slower than
+    the speed below which a grain may fall asleep: the top one, which does not touch the wall, rides
+    along with the rest."""
+    a = 0.5 * 1.01
+    pile = [[-a, -a, R], [a, -a, R], [-a, a, R], [a, a, R], [0.0, 0.0, R + 0.7]]
+    travel = []
+    for sleeping in (True, False):
+        s = dem.Simulation(8)
+        s.initialize_shape("sphere", radius=R)
+        s.set_domain((-20.0, -20.0, -5.0), (20.0, 20.0, 40.0))
+        s.set_periodic(False, False, False)
+        s.set_gravity((0.0, 0.0, -G))
+        s.set_material_params(0.0, 0.0, 0.8)
+        s.set_solver_iterations(8, 8)
+        belt = _tray(s)
+        s.set_dt(DT)
+        s.set_positions(_f32(pile))
+        s.set_velocities(np.zeros((5, 3), np.float32))
+        s.set_inv_inertia(np.zeros((5, 3), np.float32))  # no rolling
+        s.step(1000)
+        assert s.num_asleep == 5
+        s.set_sleeping(sleeping)
+        x0 = np.asarray(s.get_positions())[:, 0].copy()
+        s.set_wall_velocity(belt, (0.03, 0.0, 0.0))
+        s.step(2000)
+        travel.append(np.asarray(s.get_positions())[:, 0] - x0)
+    assert travel[1] == pytest.approx(np.full(5, 0.03 * 2000 * DT), rel=0.05)
+    assert travel[0] == pytest.approx(travel[1], abs=1e-3)
+    s = _scene(ONE)
+    belt = _tray(s, center=(0.0, 0.0, -10.0))  # out of reach
+    s.set_wall_velocity(belt, (0.03, 0.0, 0.0))
+    s.step(200)
+    assert s.num_asleep == 0
+    s.set_wall_velocity(belt, (0.0, 0.0, 0.0))
+    s.step(200)
+    assert s.num_asleep == 1, "a wall at rest lets the bed sleep again"
+
+
+def test_an_awake_support_taken_away_through_the_view():
+    """The lower of two spheres spins without friction and stays awake; the upper sleeps on it."""
+    ends = []
+    for sleeping in (True, False):
+        s = _scene(STACK, friction=0.0)
+        s.set_angular_velocities(_f32([[0.0, 0.0, 2.0], [0.0, 0.0, 0.0]]))
+        s.step(500)
+        assert s.num_asleep == 1
+        s.set_sleeping(sleeping)
+        p = _f32(s.get_positions())
+        p[0, 0] += 8.0
+        _write_view(s.get_positions_view(), p)
+        s.step(60)
+        ends.append(_state(s))
+    assert ends[1][1, 2] == pytest.approx(3.0 * R - 0.5 * G * (60 * DT) ** 2, abs=2e-3)
+    assert np.array_equal(ends[0], ends[1]), np.abs(ends[0] - ends[1]).max()
+
+
+SETTERS = {
+    "scales": (lambda s, x: s.set_scales(_f32([x]))),
+    "scales_uniform": (lambda s, x: s.set_scales_uniform(x)),
+    "inv_mass": (lambda s, x: s.set_inv_mass(_f32([x]))),
+    "material_ids": (lambda s, x: s.set_material_ids(np.array([0 if x == 1.0 else 1], np.uint8))),
+    "growth": (lambda s, x: s.set_growth_params(0.0, x)),
+}
+
+
+@pytest.mark.parametrize("name", SETTERS)
+def test_only_a_new_value_wakes_sleepers(name):
+    """A setter that repeats the present value leaves the grain asleep, a new value wakes it."""
+    s = _scene(ONE)
+    for _ in range(3):
+        SETTERS[name](s, 1.0)
+        s.step(1)
+        assert s.num_asleep == 1
+    SETTERS[name](s, 0.9)
+    s.step(1)
+    assert s.num_asleep == 0
