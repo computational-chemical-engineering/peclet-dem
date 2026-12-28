@@ -173,14 +173,9 @@ class ShapeRegistry {
       throw std::runtime_error("add_sdf_shape: grid dims must be >= 2 on each axis");
     if (static_cast<long>(nx) * ny * nz != static_cast<long>(grid.size()))
       throw std::runtime_error("add_sdf_shape: grid.size() must equal nx*ny*nz");
-    const std::vector<float> shellUse =
-        shellFlat.empty() ? autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius)
-                          : shellFlat;
+    const std::vector<float> shellUse = shellOrSampled("add_sdf_shape", shellFlat, grid, nx, ny, nz,
+                                                       origin, spacing, boundingRadius);
     const int nPts = static_cast<int>(shellUse.size() / 3);
-    if (nPts <= 0)
-      throw std::runtime_error(
-          "add_sdf_shape: surface point shell is empty and could not be "
-          "generated from the field");
     ShapeDesc sd{};
     sd.type = SHAPE_GRID_SDF;
     sd.params = F4{boundingRadius, 0, 0, 0};
@@ -232,27 +227,22 @@ class ShapeRegistry {
   // becomes an instance of this shape (per-particle position/quaternion/scale still apply). `grid`
   // holds nx*ny*nz signed-distance samples, x-fastest (idx = x + y*nx + z*nx*ny), at lattice nodes
   // q = origin + (x,y,z)*spacing (negative inside). `shellFlat` is the flat [nPts*3] surface point
-  // set the collision probes body A against. boundingRadius is the canonical radius enclosing the
-  // surface (broad-phase + VTI splat bound). invInertia is the per-unit-mass diagonal inverse
-  // inertia in the body (principal) frame; like the analytic shapes it becomes the default applied
-  // to every particle by setPositions (override afterwards with set_inv_inertia / set_inv_mass for
-  // a real density). See peclet.dem.particle_builder for the Python side that produces these arrays
-  // from an implicit-solid SDF (marching-cubes shell + voxel-integrated mass properties).
+  // set the collision probes body A against (empty: sampled from the field). boundingRadius is the
+  // canonical radius enclosing the surface (broad-phase + VTI splat bound). invInertia is the
+  // per-unit-mass diagonal inverse inertia in the body (principal) frame; like the analytic shapes
+  // it becomes the default applied to every particle by setPositions (override afterwards with
+  // set_inv_inertia / set_inv_mass for a real density). See peclet.dem.particle_builder for the
+  // Python side that produces these arrays from an implicit-solid SDF (marching-cubes shell +
+  // voxel-integrated mass properties).
   void setSdfShape(const std::vector<float>& grid, int nx, int ny, int nz, F3 origin, F3 spacing,
                    const std::vector<float>& shellFlat, F3 invInertia, float boundingRadius) {
     if (nx < 2 || ny < 2 || nz < 2)
       throw std::runtime_error("setSdfShape: grid dims must be >= 2 on each axis");
     if (static_cast<long>(nx) * ny * nz != static_cast<long>(grid.size()))
       throw std::runtime_error("setSdfShape: grid.size() must equal nx*ny*nz");
-    // An EMPTY shell means "generate one from the field itself" (Layer 1).
-    const std::vector<float> shellUse =
-        shellFlat.empty() ? autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius)
-                          : shellFlat;
+    const std::vector<float> shellUse = shellOrSampled("set_sdf_shape", shellFlat, grid, nx, ny, nz,
+                                                       origin, spacing, boundingRadius);
     const int nPts = static_cast<int>(shellUse.size() / 3);
-    if (nPts <= 0)
-      throw std::runtime_error(
-          "setSdfShape: surface point shell is empty and could not be "
-          "generated from the field");
 
     // Upload the signed-distance samples.
     P_.sdfGrid = Kokkos::View<float*, CpMem>("sdfGrid", grid.size());
@@ -265,9 +255,9 @@ class ShapeRegistry {
     P_.shell = Kokkos::View<float* [3], CpMem>("shell", nPts);
     auto hs = Kokkos::create_mirror_view(P_.shell);
     for (int i = 0; i < nPts; ++i) {
-      hs(i, 0) = shellFlat[3 * i];
-      hs(i, 1) = shellFlat[3 * i + 1];
-      hs(i, 2) = shellFlat[3 * i + 2];
+      hs(i, 0) = shellUse[3 * i];
+      hs(i, 1) = shellUse[3 * i + 1];
+      hs(i, 2) = shellUse[3 * i + 2];
     }
     Kokkos::deep_copy(P_.shell, hs);
 
@@ -379,6 +369,20 @@ class ShapeRegistry {
   }
 
  protected:
+  /// The surface points given with a grid SDF, or, if there are none, points sampled from the grid
+  /// (autoShell). A body without surface points has no contacts, so a field without a surface is
+  /// refused.
+  std::vector<float> shellOrSampled(const char* who, const std::vector<float>& given,
+                                    const std::vector<float>& grid, int nx, int ny, int nz,
+                                    F3 origin, F3 spacing, float boundingRadius) const {
+    std::vector<float> points =
+        given.empty() ? autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius) : given;
+    if (points.size() < 3)
+      throw std::runtime_error(std::string(who) +
+                               ": the surface point shell is empty and could not be generated "
+                               "from the field");
+    return points;
+  }
   // Size the contact/manifold buffers so no contact is dropped: a shell point sits inside at most
   // one neighbour (body-body ~ capacity*shellPoints) plus one per wall it touches
   // (capacity*shellPoints per wall). Boundary/wall contacts are appended AFTER body-body ones, so

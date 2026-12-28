@@ -10,6 +10,7 @@
 import math
 
 import numpy as np
+import pytest
 from peclet import dem
 from peclet.dem import build_particle
 
@@ -112,3 +113,45 @@ def test_rounded_box_pack():
     assert np.isfinite(p).all(), "NaN/Inf in packed positions"
     print(f"[rbox] packed {N} rounded boxes, {i+1} steps: max_overlap {ov0:.3f} -> {ov:.3f}, "
           f"positions finite OK\n")
+
+
+def test_empty_shell_is_sampled_from_the_field():
+    """set_sdf_shape and add_sdf_shape sample the same points from the grid when none are given: four
+    rounded boxes fall the same way through either call and end as a stack."""
+    sp = build_particle(rounded_box_sdf(np.array([0.4, 0.4, 0.4]), 0.1),
+                        ((-0.65, -0.65, -0.65), (0.65, 0.65, 0.65)), resolution=32)
+    none = np.zeros((0, 3), np.float32)
+    args = (sp.grid, sp.origin, sp.spacing, none, sp.inv_inertia_unit, sp.bounding_radius)
+    ends = []
+    for call in ("set", "add"):
+        s = dem.Simulation(8)
+        if call == "add":
+            s.initialize_shape("sphere", radius=0.1)
+            shape = s.add_sdf_shape(*args)
+        else:
+            s.set_sdf_shape(*args)
+        s.set_domain((-3.0, -3.0, -1.0), (3.0, 3.0, 9.0))
+        s.set_periodic(False, False, False)
+        s.set_gravity((0.0, 0.0, -9.81))
+        s.set_material_params(0.0, 0.0, 0.5)
+        s.set_solver_iterations(20, 10)
+        s.add_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+        s.set_positions(np.array([[0.05 * k, 0.02 * k, 0.6 + 1.1 * k] for k in range(4)], np.float32))
+        if call == "add":
+            s.set_shape_ids(np.full(4, shape, np.int32))
+        s.set_dt(2.0e-3)
+        s.set_angular_velocities(np.tile(np.array([0.2, 0.1, 0.0], np.float32), (4, 1)))
+        s.step(100)  # the lowest has met the plane with an edge
+        ends.append(np.hstack([s.get_positions(), s.get_quaternions()]))
+        s.step(900)
+        z = np.sort(s.get_positions()[:, 2])
+        assert np.all(np.abs(z - (0.5 + np.arange(4))) < 0.05), z
+    assert np.abs(ends[0] - ends[1]).max() < 1e-4, "the order of the contacts may differ, no more"
+
+
+@pytest.mark.parametrize("call", ["set_sdf_shape", "add_sdf_shape"])
+def test_empty_shell_of_a_field_without_a_surface_raises(call):
+    s = dem.Simulation(1)
+    with pytest.raises(RuntimeError, match=call + ": .*shell is empty"):
+        getattr(s, call)(np.ones((4, 4, 4), np.float32), (0.0, 0.0, 0.0), (1.0, 1.0, 1.0),
+                         np.zeros((0, 3), np.float32), (2.5, 2.5, 2.5), 1.0)

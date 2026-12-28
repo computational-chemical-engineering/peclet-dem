@@ -128,7 +128,7 @@ class Simulation:
 
     def set_sdf_shape(self, grid: Annotated[NDArray[numpy.float32], dict(shape=(None, None, None), order='F')], origin: Sequence[float], spacing: Sequence[float], shell: Annotated[NDArray[numpy.float32], dict(order='C')], inv_inertia: Sequence[float], bounding_radius: float) -> None:
         """
-        Import a general particle: `grid` is the body-frame signed distance on an (nx, ny, nz) array indexed [x, y, z] (negative inside), sampled at nodes origin + (x, y, z) * spacing; `shell` the (M,3) surface point shell (EMPTY = sample the field's own zero level set); `inv_inertia` the unit-mass principal diagonal inverse inertia; `bounding_radius` the canonical enclosing radius. `origin`, `spacing`, `grid` and `bounding_radius` are in length units, `inv_inertia` in 1/length^2. RESETS the registry to this one shape. See peclet.dem.build_particle for the SDF -> (grid, shell, inertia) helper.
+        Import a general particle: `grid` is the body-frame signed distance on an (nx, ny, nz) array indexed [x, y, z] (negative inside), sampled at nodes origin + (x, y, z) * spacing; `shell` the (M,3) surface point shell (an empty one is sampled from the field's own zero level set); `inv_inertia` the unit-mass principal diagonal inverse inertia; `bounding_radius` the canonical enclosing radius. `origin`, `spacing`, `grid` and `bounding_radius` are in length units, `inv_inertia` in 1/length^2. RESETS the registry to this one shape. See peclet.dem.build_particle for the SDF -> (grid, shell, inertia) helper.
         """
 
     def add_shape(self, shape: str, radius: float, height: float = 0.0, thickness: float = 0.0) -> int:
@@ -138,7 +138,7 @@ class Simulation:
 
     def add_sdf_shape(self, grid: Annotated[NDArray[numpy.float32], dict(shape=(None, None, None), order='F')], origin: Sequence[float], spacing: Sequence[float], shell: Annotated[NDArray[numpy.float32], dict(order='C')], inv_inertia: Sequence[float], bounding_radius: float) -> int:
         """
-        Append a grid-SDF shape (arguments as set_sdf_shape: origin, spacing, grid and bounding_radius in length units, inv_inertia in 1/length^2) and return its index. set_sdf_shape stays the single-shape entry point (it RESETS the registry).
+        Append a grid-SDF shape (arguments as set_sdf_shape: origin, spacing, grid and bounding_radius in length units, inv_inertia in 1/length^2, an empty shell sampled from the field) and return its index. set_sdf_shape stays the single-shape entry point (it RESETS the registry).
         """
 
     def add_scene_shape(self, node_ints: Annotated[NDArray[numpy.int32], dict(order='C')], node_reals: Annotated[NDArray[numpy.float32], dict(order='C')], root: int, shell: Annotated[NDArray[numpy.float32], dict(order='C')], inv_inertia: Sequence[float], bounding_radius: float) -> int:
@@ -458,17 +458,17 @@ class Simulation:
 
     def export_sdf(self, filename: str, resolution: tuple[int, int, int]) -> None:
         """
-        Reconstruct the packed-bed SDF of get_sdf_grid and write it to a VTI file: point data whose points are the cell centres (origin = domain corner + spacing / 2, spacing = extent / resolution).
+        Reconstruct the packed-bed SDF of get_sdf_grid and write it to a VTI file: point data whose points are the cell centres (origin = domain corner + spacing / 2, spacing = extent / resolution). In a distributed run every rank writes the field of its own particles: give each rank its own file name.
         """
 
     def write_vtp(self, filename: str) -> None:
         """
-        Write particle state to a VTP file (ParaView/Ovito): position, Radius (the bounding radius of the grain's own shape x its scale), ShapeId (the index add_shape returned) and Velocity.
+        Write particle state to a VTP file (ParaView/Ovito): position, Radius (the bounding radius of the grain's own shape x its scale), ShapeId (the index add_shape returned) and Velocity. In a distributed run every rank writes its own particles: give each rank its own file name.
         """
 
     def export_lammps(self, filename: str, step: int) -> None:
         """
-        Export particle state to a LAMMPS dump file: type = shape index + 1, radius = the bounding radius of the grain's own shape x its scale, and one boundary flag per axis.
+        Export particle state to a LAMMPS dump file: type = shape index + 1, radius = the bounding radius of the grain's own shape x its scale, and one boundary flag per axis. In a distributed run every rank writes its own particles: give each rank its own file name.
         """
 
     def set_sleeping(self, enabled: bool, threshold_scale: float = 2.0, consecutive: int = 64, wake_scale: float = 40.0, wake_on_lost_contact: bool = False, immovable_frac: float = 0.009999999776482582) -> None:

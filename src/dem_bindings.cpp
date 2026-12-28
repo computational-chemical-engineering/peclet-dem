@@ -338,8 +338,9 @@ NB_MODULE(_dem, m) {
           nb::arg("inv_inertia"), nb::arg("bounding_radius"),
           "Import a general particle: `grid` is the body-frame signed distance on an (nx, ny, nz) "
           "array indexed [x, y, z] (negative inside), sampled at nodes origin + (x, y, z) * "
-          "spacing; `shell` the (M,3) surface point shell (EMPTY = sample the field's own zero "
-          "level set); `inv_inertia` the unit-mass principal diagonal inverse inertia; "
+          "spacing; `shell` the (M,3) surface point shell (an empty one is sampled "
+          "from the field's own zero level set); `inv_inertia` the unit-mass principal diagonal "
+          "inverse inertia; "
           "`bounding_radius` the canonical enclosing radius. `origin`, `spacing`, `grid` and "
           "`bounding_radius` are in length units, `inv_inertia` in 1/length^2. RESETS the "
           "registry to this one "
@@ -371,7 +372,9 @@ NB_MODULE(_dem, m) {
           nb::arg("grid"), nb::arg("origin"), nb::arg("spacing"), nb::arg("shell"),
           nb::arg("inv_inertia"), nb::arg("bounding_radius"),
           "Append a grid-SDF shape (arguments as set_sdf_shape: origin, spacing, grid and "
-          "bounding_radius in length units, inv_inertia in 1/length^2) and return its index. "
+          "bounding_radius in length units, inv_inertia in 1/length^2, an empty shell sampled from "
+          "the "
+          "field) and return its index. "
           "set_sdf_shape stays the single-shape entry point (it RESETS the registry).")
       .def(
           "add_scene_shape",
@@ -917,14 +920,18 @@ NB_MODULE(_dem, m) {
           nb::arg("filename"), nb::arg("resolution"),
           "Reconstruct the packed-bed SDF of get_sdf_grid and write it to a VTI file: point data "
           "whose points are the cell centres (origin = domain corner + spacing / 2, spacing = "
-          "extent / resolution).")
+          "extent / resolution). In a distributed run every rank writes the field of its own "
+          "particles: give each rank its own file name.")
       .def("write_vtp", &Simulation::writeVtp, nb::arg("filename"),
            "Write particle state to a VTP file (ParaView/Ovito): position, Radius (the bounding "
            "radius of the grain's own shape x its scale), ShapeId (the index add_shape returned) "
-           "and Velocity.")
+           "and Velocity. In a distributed run every rank writes its own particles: give each rank "
+           "its own file name.")
       .def("export_lammps", &Simulation::exportLammps, nb::arg("filename"), nb::arg("step"),
            "Export particle state to a LAMMPS dump file: type = shape index + 1, radius = the "
-           "bounding radius of the grain's own shape x its scale, and one boundary flag per axis.")
+           "bounding radius of the grain's own shape x its scale, and one boundary flag per axis. "
+           "In a distributed run every rank writes its own particles: give each rank its own file "
+           "name.")
       // ---- execution policy -----------------------------------------------------------------
       .def(
           "set_sleeping",
