@@ -174,8 +174,9 @@ class ShapeRegistry {
       throw std::runtime_error("add_sdf_shape: grid dims must be >= 2 on each axis");
     if (static_cast<long>(nx) * ny * nz != static_cast<long>(grid.size()))
       throw std::runtime_error("add_sdf_shape: grid.size() must equal nx*ny*nz");
-    const std::vector<float> shellUse = shellOrSampled("add_sdf_shape", shellFlat, grid, nx, ny, nz,
-                                                       origin, spacing, boundingRadius);
+    const std::vector<float> shellUse = shellOrSampled("add_sdf_shape", shellFlat, [&] {
+      return autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius);
+    });
     const int nPts = static_cast<int>(shellUse.size() / 3);
     ShapeDesc sd{};
     sd.type = SHAPE_GRID_SDF;
@@ -241,8 +242,9 @@ class ShapeRegistry {
       throw std::runtime_error("setSdfShape: grid dims must be >= 2 on each axis");
     if (static_cast<long>(nx) * ny * nz != static_cast<long>(grid.size()))
       throw std::runtime_error("setSdfShape: grid.size() must equal nx*ny*nz");
-    const std::vector<float> shellUse = shellOrSampled("set_sdf_shape", shellFlat, grid, nx, ny, nz,
-                                                       origin, spacing, boundingRadius);
+    const std::vector<float> shellUse = shellOrSampled("set_sdf_shape", shellFlat, [&] {
+      return autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius);
+    });
     const int nPts = static_cast<int>(shellUse.size() / 3);
 
     // Upload the signed-distance samples.
@@ -371,13 +373,12 @@ class ShapeRegistry {
 
  protected:
   /// The surface points given with a grid SDF, or, if there are none, points sampled from the grid
-  /// (autoShell). A body without surface points has no contacts, so a field without a surface is
-  /// refused.
-  std::vector<float> shellOrSampled(const char* who, const std::vector<float>& given,
-                                    const std::vector<float>& grid, int nx, int ny, int nz,
-                                    F3 origin, F3 spacing, float boundingRadius) const {
-    std::vector<float> points =
-        given.empty() ? autoShell(grid, nx, ny, nz, origin, spacing, boundingRadius) : given;
+  /// (`sample`: autoShell). A body without surface points has no contacts, so a field without a
+  /// surface is refused.
+  template <class Sample>
+  static std::vector<float> shellOrSampled(const char* who, const std::vector<float>& given,
+                                           const Sample& sample) {
+    std::vector<float> points = given.empty() ? sample() : given;
     if (points.size() < 3)
       throw std::runtime_error(std::string(who) +
                                ": the surface point shell is empty and could not be generated "

@@ -239,6 +239,22 @@ struct SoloForceHooks {
   void clearGhostScratch(Particles&) const {}
 };
 
+/// The smallest world radius of the owned bodies (P.rad must be filled).
+inline float minOwnedRadius(const Particles& P) {
+  CpExec space;
+  auto rad = P.rad;
+  float m = 3.4e38f;
+  Kokkos::parallel_reduce(
+      "peclet::dem::hertz_minrad", Kokkos::RangePolicy<CpExec>(space, 0, P.numReal),
+      KOKKOS_LAMBDA(int i, float& acc) {
+        if (rad(i) < acc)
+          acc = rad(i);
+      },
+      Kokkos::Min<float>(m));
+  space.fence();
+  return m;
+}
+
 /// `nsteps` explicit force-based DEM steps of size `dt` with force law `Law` (see file comment).
 /// The force/torque accumulators reuse the impulse engine's deltaVel/deltaAngVel scratch.
 template <class Law, class Hooks>
@@ -248,26 +264,11 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
   wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);
-  float minRad = 0.0f;
-  {
-    CpExec space;
-    auto rad = P.rad;
-    float m = 3.4e38f;
-    Kokkos::parallel_reduce(
-        "peclet::dem::hertz_minrad", Kokkos::RangePolicy<CpExec>(space, 0, P.numReal),
-        KOKKOS_LAMBDA(int i, float& acc) {
-          if (rad(i) < acc)
-            acc = rad(i);
-        },
-        Kokkos::Min<float>(m));
-    space.fence();
-    minRad = m;
-  }
   // Skin off the SMALLEST radius (globally under MPI: every rank must use the same skin, so the
   // rebuild threshold — and thus the collective gather schedule — is identical): a max-radius skin
   // inflates every small-grain pair cutoff by the big body's margin (measured ~15x more cached
   // pairs in the ball-impact case).
-  const float skin = skinFrac * hooks.allMin(minRad);
+  const float skin = skinFrac * hooks.allMin(minOwnedRadius(P));
   const float rebuildAt = 0.25f * skin * skin;  // (skin/2)^2 on |dx|^2
   const F3 g = P.gravity;
   // Cache-validity must be a COLLECTIVE decision too: after a migration every rank invalidates,

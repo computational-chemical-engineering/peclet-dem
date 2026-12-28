@@ -821,13 +821,19 @@ class Simulation : public ShapeRegistry {
   // shape index + 1, radius = the grain's own bounding radius (boundingRadii), one boundary flag
   // per axis; bounds computed from the particle AABBs.
   void exportLammps(const std::string& filename, int step) const {
-    const std::vector<float> pos = getPositions(), vel = getVelocities(), quat = getQuaternions();
     std::vector<int> types = shapeIds();
     for (int& t : types)
       ++t;  // LAMMPS types count from 1
-    peclet::dem::writeLammpsDump(filename, step, pos, vel, quat, boundingRadii(), nullptr, nullptr,
-                                 {P_.domain.periodic_x, P_.domain.periodic_y, P_.domain.periodic_z},
-                                 types);
+    writeLammpsDump(filename, LammpsDump{.step = step,
+                                         .pos = getPositions(),
+                                         .vel = getVelocities(),
+                                         .quat = getQuaternions(),
+                                         .radii = boundingRadii(),
+                                         .types = types,
+                                         .boxMin = nullptr,
+                                         .boxMax = nullptr,
+                                         .periodic = {P_.domain.periodic_x, P_.domain.periodic_y,
+                                                      P_.domain.periodic_z}});
   }
 
   // SDF field over the domain -> ImageData VTI (CUDA Simulation::export_sdf).

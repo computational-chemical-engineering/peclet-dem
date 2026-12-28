@@ -1761,18 +1761,10 @@ inline int outsideChanges(const Particles& P) {
   Kokkos::parallel_reduce(
       "peclet::dem::outside_changes", Kokkos::RangePolicy<CpExec>(0, P.numReal),
       KOKKOS_LAMBDA(int i, int& acc) {
-        bool loaded = false;
-        for (int c = 0; c < 3; ++c)
-          loaded = loaded || force(i, c) != 0.0f || torque(i, c) != 0.0f;
-        if (loaded)
+        if (differs(ldF3(force, i), F3{}) || differs(ldF3(torque, i), F3{}))
           acc |= kLoaded;
-        bool moved = false;
-        for (int c = 0; c < 3; ++c)
-          moved = moved || pos(i, c) != pos0(i, c) || vel(i, c) != vel0(i, c) ||
-                  spin(i, c) != spin0(i, c);
-        for (int c = 0; c < 4; ++c)
-          moved = moved || quat(i, c) != quat0(i, c);
-        if (moved)
+        if (differs(ldF3(pos, i), ldF3(pos0, i)) || differs(ldF3(vel, i), ldF3(vel0, i)) ||
+            differs(ldF3(spin, i), ldF3(spin0, i)) || differs(ldF4(quat, i), ldF4(quat0, i)))
           acc |= kMoved;
       },
       Kokkos::BOr<int>(bits));
@@ -1831,7 +1823,7 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   // contacts are excluded from the colouring / sweeps / multilevel hierarchy (their masks were
   // filled by the caller). Empty views leave every colouring bit-identical to the sleeping-off
   // path. The caller has already swapped P.invMass to the effective (sleeper -> 0) inverse mass.
-  const bool sleepOn = !Hooks::distributed && P.sleepStep;
+  const bool sleepOn = P.sleepStep;
   const Kokkos::View<const unsigned char*, CpMem> mSleep =
       sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.manifoldSleep)
               : Kokkos::View<const unsigned char*, CpMem>();

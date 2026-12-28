@@ -32,6 +32,9 @@ KOKKOS_INLINE_FUNCTION F3 add3(F3 a, F3 b) {
 KOKKOS_INLINE_FUNCTION bool differs(F3 a, F3 b) {
   return a.x != b.x || a.y != b.y || a.z != b.z;
 }
+KOKKOS_INLINE_FUNCTION bool differs(F4 a, F4 b) {
+  return a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w;
+}
 KOKKOS_INLINE_FUNCTION F3 sub3(F3 a, F3 b) {
   return F3{a.x - b.x, a.y - b.y, a.z - b.z};
 }

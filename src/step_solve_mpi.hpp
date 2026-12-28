@@ -353,8 +353,9 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
   finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   if (P.thermostatTau > 0.0f && P.dt > 0.0f)
-    applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
-                    P.dt, AllRanksTotals{halo.comm()});
+    applyThermostat(P.numReal, P.bodyState(),
+                    Thermostat{P.thermostatKB, P.thermostatTau, P.thermostatTemp}, P.dt,
+                    AllRanksTotals{halo.comm()});
 
   P.numParticles = P.numReal;  // restore owned-only active count for getters
 }

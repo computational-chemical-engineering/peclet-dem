@@ -139,12 +139,9 @@ inline int narrowPhaseGrow(Particles& P, int np, float margin) {
   return std::min(nc, P.maxContacts);
 }
 
-/// One full XPBD DEM substep over the particle SoA (mirrors simulation.cpp Simulation::step()).
-inline void demStep(Particles& P) {
-  CpExec space;
-
-  // growth ramp (faithful to CUDA Simulation::step): factor *= exp(rate*dt), capped at 1, then
-  // scale = targetScale * factor. (CUDA stores the unscaled target in d_target_scales.)
+/// Growth ramp (faithful to CUDA Simulation::step): factor *= exp(rate*dt), capped at 1, then
+/// scale = targetScale * factor. (CUDA stores the unscaled target in d_target_scales.)
+inline void rampGrowth(Particles& P) {
   if (P.growthFactor != -1.0f && P.growthRate != 0.0f) {
     const float before = P.growthFactor;
     P.growthFactor *= std::exp(P.growthRate * P.dt);
@@ -154,6 +151,48 @@ inline void demStep(Particles& P) {
   }
   if (P.growthFactor > 0.0f)
     updateGrowthScales(P.numReal, P.scale, P.targetScale, P.growthFactor);
+}
+
+/// The contact solve of a substep with island sleeping. Wake any sleeper actually disturbed (fast
+/// approaching neighbour, or a change in its contact set), then flag the frozen (both-asleep)
+/// manifolds/contacts and give every sleeper effective inverse mass 0 for the solve. Swapping
+/// P.invMass -> P.invMassEff makes a sleeper immovable everywhere in the driver (both-asleep
+/// constraints become no-ops; the exclusion just skips their now-wasted colouring/sweeps/hierarchy
+/// work), so the solve is unchanged for awake bodies and the ledger still carries the frozen force
+/// network. `vRest`: the resting floor, 2 dt |g|.
+inline void solveWithSleepers(Particles& P, int nc, int nm, float vRest) {
+  wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * vRest, P.sleepState(),
+                P.numReal);
+  wakeContactChange(P.numReal, P.sleepState(), P.sleepWakeLostContact);
+  computeManifoldSleep(P.manifolds, nm, P.realIndices, P.asleep, P.manifoldSleep);
+  computeContactSleep(P.contacts, nc, P.realIndices, P.asleep, P.contactSleep);
+  buildInvMassEff(P.numParticles, P.asleep, P.realIndices, P.invMass, P.invMassEff,
+                  P.sleepImmovableFrac);
+  Vf savedInvMass = P.invMass;
+  P.invMass = P.invMassEff;
+
+  // The real inverse mass comes back for the commit and the next step, also after an exception.
+  const auto restoreInvMass = [&] {
+    // Hub copies may have grown the SoA inside the solve (ensureCapacity): keep the restored view
+    // capacity-sized.
+    if (static_cast<int>(savedInvMass.extent(0)) < P.capacity)
+      Kokkos::resize(savedInvMass, P.capacity);
+    P.invMass = savedInvMass;
+  };
+  try {
+    demSolveContacts(P, nc, nm, P.numReal, P.realIndices, SoloSolveHooks{});
+  } catch (...) {
+    restoreInvMass();
+    throw;
+  }
+  restoreInvMass();
+}
+
+/// One full XPBD DEM substep over the particle SoA (mirrors simulation.cpp Simulation::step()).
+inline void demStep(Particles& P) {
+  CpExec space;
+
+  rampGrowth(P);
 
   // ghost band + broadphase margin sized off the ACTUAL max grain radius (post-growth), so SI-unit
   // particles just work; identical to the old 0.1/1.0*globalScale when globalScale ~ the grain
@@ -235,44 +274,12 @@ inline void demStep(Particles& P) {
   reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot);
   const int nm = readInt(P.manifoldCount);
 
-  // Island sleeping: wake any sleeper actually disturbed (fast approaching neighbour, or a
-  // change in its contact set), then flag the frozen (both-asleep) manifolds/contacts and give
-  // every sleeper effective inverse mass 0 for the solve. Swapping P.invMass -> P.invMassEff makes
-  // a sleeper immovable everywhere in the driver (both-asleep constraints become no-ops; the
-  // exclusion just skips their now-wasted colouring/sweeps/hierarchy work), so the solve is
-  // unchanged for awake bodies and the ledger still carries the frozen force network.
-  Vf savedInvMass = P.invMass;
-  if (sleepStep) {
-    wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * sleepVRest,
-                  P.sleepState(), P.numReal);
-    wakeContactChange(P.numReal, P.sleepState(), P.sleepWakeLostContact);
-    computeManifoldSleep(P.manifolds, nm, P.realIndices, P.asleep, P.manifoldSleep);
-    computeContactSleep(P.contacts, nc, P.realIndices, P.asleep, P.contactSleep);
-    buildInvMassEff(P.numParticles, P.asleep, P.realIndices, P.invMass, P.invMassEff,
-                    P.sleepImmovableFrac);
-    P.invMass = P.invMassEff;
-  }
-
-  // The real inverse mass comes back for the commit and the next step, also after an exception.
-  const auto restoreInvMass = [&] {
-    if (!sleepStep)
-      return;
-    // Hub copies may have grown the SoA inside the solve (ensureCapacity): keep the restored view
-    // capacity-sized.
-    if (static_cast<int>(savedInvMass.extent(0)) < P.capacity)
-      Kokkos::resize(savedInvMass, P.capacity);
-    P.invMass = savedInvMass;
-  };
-
   // Full modern velocity + position solve (warm-started colored PGS, gravity statics /
   // stabilization, friction, colored-GS overlap projection) — shared with the distributed step.
-  try {
+  if (sleepStep)
+    solveWithSleepers(P, nc, nm, sleepVRest);
+  else
     demSolveContacts(P, nc, nm, P.numReal, P.realIndices, SoloSolveHooks{});
-  } catch (...) {
-    restoreInvMass();
-    throw;
-  }
-  restoreInvMass();
   finalCommit(P.numReal, P.bodyState(), P.bodyPred(), P.domain);
 
   // Sleep detection: a grounded body whose motion stayed below the resting floor for K substeps
@@ -280,12 +287,12 @@ inline void demStep(Particles& P) {
   // levels.
   if (sleepStep)
     updateSleep(P.numReal, P.bodyState(), P.bodyPred(), P.rad, P.groundedLevel, P.sleepState(),
-                P.sleepScale * sleepVRest, P.sleepK);
+                SleepRule{.speed = P.sleepScale * sleepVRest, .substeps = P.sleepK});
 
   // Berendsen thermostat at the end of the step (CUDA Simulation::step), tau>0 enables.
   if (P.thermostatTau > 0.0f && P.dt > 0.0f) {
-    applyThermostat(P.numReal, P.bodyState(), P.thermostatKB, P.thermostatTau, P.thermostatTemp,
-                    P.dt);
+    applyThermostat(P.numReal, P.bodyState(),
+                    Thermostat{P.thermostatKB, P.thermostatTau, P.thermostatTemp}, P.dt);
     if (sleepStep)
       recordBodies(P.numReal, P.bodyState(), P.bodyPred());  // it scales velocities
   }

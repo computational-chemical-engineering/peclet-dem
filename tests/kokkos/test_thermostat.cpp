@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
     applyThermostat(
         N,
         BodyState{.vel = vel, .quat = quat, .angVel = ang, .invMass = invMass, .invInertia = invI},
-        kB, tau, Ttarget, dt);
+        Thermostat{kB, tau, Ttarget}, dt);
 
     std::vector<float> gv(3 * N), gw(3 * N);
     {

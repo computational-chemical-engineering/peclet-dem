@@ -942,10 +942,16 @@ NB_MODULE(_dem, m) {
          nb::ndarray<float, nb::c_contig> vel, nb::ndarray<float, nb::c_contig> quats,
          nb::ndarray<float, nb::c_contig> radii, std::optional<F3Arg> box_min,
          std::optional<F3Arg> box_max, bool periodic) {
-        const float* pmn = box_min ? box_min->data() : nullptr;
-        const float* pmx = box_max ? box_max->data() : nullptr;
-        peclet::dem::writeLammpsDump(filename, step, to_vec(pos), to_vec(vel), to_vec(quats),
-                                     to_vec(radii), pmn, pmx, {periodic, periodic, periodic});
+        peclet::dem::writeLammpsDump(
+            filename, peclet::dem::LammpsDump{.step = step,
+                                              .pos = to_vec(pos),
+                                              .vel = to_vec(vel),
+                                              .quat = to_vec(quats),
+                                              .radii = to_vec(radii),
+                                              .types = {},
+                                              .boxMin = box_min ? box_min->data() : nullptr,
+                                              .boxMax = box_max ? box_max->data() : nullptr,
+                                              .periodic = {periodic, periodic, periodic}});
       },
       nb::arg("filename"), nb::arg("step"), nb::arg("pos"), nb::arg("vel"), nb::arg("quats"),
       nb::arg("radii"), nb::arg("box_min") = std::nullopt, nb::arg("box_max") = std::nullopt,

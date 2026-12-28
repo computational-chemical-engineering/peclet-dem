@@ -204,16 +204,21 @@ inline void recordBodies(int numReal, const BodyState& bodies, const BodyPred& p
   space.fence();
 }
 
+/// A body falls asleep after `substeps` consecutive substeps below `speed`.
+struct SleepRule {
+  float speed;
+  int substeps;
+};
+
 /// Sleep detection (after the commit): an AWAKE, grounded body whose linear AND angular motion has
-/// stayed below sleepSpeed for K consecutive substeps is put to sleep (velocity + spin zeroed).
-/// Any body at/above the threshold or ungrounded resets its counter. `vel` /
-/// `angVel` are the committed velocities of this substep (`bodies`), zeroed in place for a body put
-/// to sleep. Updates `sleep` (asleep, sleepCounter) and records every
-/// body in `pred` (recordBody).
+/// stayed below rule.speed for rule.substeps consecutive substeps is put to sleep (velocity + spin
+/// zeroed). Any body at/above the threshold or ungrounded resets its counter. `vel` / `angVel` are
+/// the committed velocities of this substep (`bodies`), zeroed in place for a body put to sleep.
+/// Updates `sleep` (asleep, sleepCounter) and records every body in `pred` (recordBody).
 inline void updateSleep(int numReal, const BodyState& bodies, const BodyPred& pred,
                         Kokkos::View<const float*, CpMem> rad,
                         Kokkos::View<const unsigned char*, CpMem> grounded, const SleepState& sleep,
-                        float sleepSpeed, int K) {
+                        const SleepRule& rule) {
   const Kokkos::View<const float* [3], CpMem> vel = bodies.vel;
   const Kokkos::View<const float* [3], CpMem> angVel = bodies.angVel;
   const Kokkos::View<unsigned char*, CpMem> asleep = sleep.asleep;
@@ -221,7 +226,8 @@ inline void updateSleep(int numReal, const BodyState& bodies, const BodyPred& pr
   const Kokkos::View<float* [3], CpMem> velOut = bodies.vel;
   const Kokkos::View<float* [3], CpMem> angVelOut = bodies.angVel;
   CpExec space;
-  const float s2 = sleepSpeed * sleepSpeed;
+  const float s2 = rule.speed * rule.speed;
+  const int K = rule.substeps;
   Kokkos::parallel_for(
       "peclet::dem::update_sleep", Kokkos::RangePolicy<CpExec>(space, 0, numReal),
       KOKKOS_LAMBDA(int i) {

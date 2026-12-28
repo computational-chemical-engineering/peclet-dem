@@ -256,6 +256,10 @@ struct KE2 {
     return *this;
   }
 };
+/// Berendsen thermostat settings: Boltzmann constant, relaxation time, target temperature.
+struct Thermostat {
+  double kB, tau, temperature;
+};
 /// The whole system's energies and body count from this rank's (one rank: they are the same).
 struct SingleRankTotals {
   void operator()(KE2&, double&) const {}
@@ -264,8 +268,8 @@ struct SingleRankTotals {
 /// `totals(energies, count)` turns this rank's sums over its owned bodies into the sums over all
 /// ranks, so that every rank applies the factors of the one common temperature.
 template <class Totals = SingleRankTotals>
-inline void applyThermostat(int numReal, const BodyState& bodies, double kB, double tau,
-                            double Ttarget, float dt, const Totals& totals = {}) {
+inline void applyThermostat(int numReal, const BodyState& bodies, const Thermostat& bath, float dt,
+                            const Totals& totals = {}) {
   const V3 vel = bodies.vel, angVel = bodies.angVel, invInertia = bodies.invInertia;
   const Vf invMass = bodies.invMass;
   const V4 quat = bodies.quat;
@@ -293,12 +297,12 @@ inline void applyThermostat(int numReal, const BodyState& bodies, double kB, dou
   totals(sum, count);
   const double ndof = 3.0 * count;
   auto lambda = [&](double ke) {
-    if (ndof <= 0 || kB <= 0)
+    if (ndof <= 0 || bath.kB <= 0)
       return 1.0f;
-    const double Tcur = (2.0 * ke) / (ndof * kB);
+    const double Tcur = (2.0 * ke) / (ndof * bath.kB);
     if (Tcur < 1e-6)
       return 1.0f;
-    double f = 1.0 + (dt / tau) * (Ttarget / Tcur - 1.0);
+    double f = 1.0 + (dt / bath.tau) * (bath.temperature / Tcur - 1.0);
     if (f < 0.0)
       f = 0.0;
     return static_cast<float>(Kokkos::sqrt(f));

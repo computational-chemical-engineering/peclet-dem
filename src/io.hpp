@@ -17,75 +17,86 @@
 
 namespace peclet::dem {
 
-// LAMMPS "dump custom" (Ovito): id type x y z radius vx vy vz qw qx qy qz.
+// Contents of one LAMMPS "dump custom" file (Ovito): id type x y z radius vx vy vz qw qx qy qz.
 // pos/vel are flat [n*3]; quat is flat [n*4] in (x,y,z,w) order; radii is [n]; types is [n],
-// counting from 1 (empty: every row is type 1). periodic: one flag per axis. Bounds: explicit box
-// if provided, else computed from the particle AABBs + a 5% margin (matches
-// io/Exporter.cpp::compute_bounds).
-inline void writeLammpsDump(const std::string& filename, int step, const std::vector<float>& pos,
-                            const std::vector<float>& vel, const std::vector<float>& quat,
-                            const std::vector<float>& radii, const float* boxMin,
-                            const float* boxMax, const std::array<bool, 3>& periodic,
-                            const std::vector<int>& types = {}) {
+// counting from 1 (empty: every row is type 1). periodic: one flag per axis. boxMin/boxMax: the
+// bounds (null: from the particle AABBs + a 5% margin, as io/Exporter.cpp::compute_bounds).
+struct LammpsDump {
+  int step;
+  std::vector<float> pos, vel, quat, radii;
+  std::vector<int> types;
+  const float* boxMin;
+  const float* boxMax;
+  std::array<bool, 3> periodic;
+};
+
+struct DumpBounds {
+  std::array<float, 3> lo{}, hi{};
+};
+
+/// The particle AABBs (radius 0 where none is given) + a 5% margin; zero without particles.
+inline DumpBounds particleBounds(const std::vector<float>& pos, const std::vector<float>& radii) {
   const std::size_t n = pos.size() / 3;
-  float bmin[3], bmax[3];
-  if (boxMin && boxMax) {
+  DumpBounds b;
+  if (n == 0)
+    return b;
+  b.lo.fill(std::numeric_limits<float>::max());
+  b.hi.fill(-std::numeric_limits<float>::max());
+  for (std::size_t i = 0; i < n; ++i) {
+    const float r = (i < radii.size()) ? radii[i] : 0.0f;
     for (int d = 0; d < 3; ++d) {
-      bmin[d] = boxMin[d];
-      bmax[d] = boxMax[d];
-    }
-  } else if (n == 0) {
-    for (int d = 0; d < 3; ++d)
-      bmin[d] = bmax[d] = 0.0f;
-  } else {
-    for (int d = 0; d < 3; ++d) {
-      bmin[d] = std::numeric_limits<float>::max();
-      bmax[d] = -std::numeric_limits<float>::max();
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-      const float r = (i < radii.size()) ? radii[i] : 0.0f;
-      for (int d = 0; d < 3; ++d) {
-        bmin[d] = std::min(bmin[d], pos[3 * i + d] - r);
-        bmax[d] = std::max(bmax[d], pos[3 * i + d] + r);
-      }
-    }
-    for (int d = 0; d < 3; ++d) {
-      const float m = 0.05f * (bmax[d] - bmin[d]);
-      bmin[d] -= m;
-      bmax[d] += m;
+      b.lo[d] = std::min(b.lo[d], pos[3 * i + d] - r);
+      b.hi[d] = std::max(b.hi[d], pos[3 * i + d] + r);
     }
   }
+  for (int d = 0; d < 3; ++d) {
+    const float m = 0.05f * (b.hi[d] - b.lo[d]);
+    b.lo[d] -= m;
+    b.hi[d] += m;
+  }
+  return b;
+}
 
+inline DumpBounds dumpBounds(const LammpsDump& d) {
+  if (!d.boxMin || !d.boxMax)
+    return particleBounds(d.pos, d.radii);
+  return DumpBounds{{d.boxMin[0], d.boxMin[1], d.boxMin[2]},
+                    {d.boxMax[0], d.boxMax[1], d.boxMax[2]}};
+}
+
+/// Row i of the atom section. Missing entries: radius 1, velocity 0, unit quaternion, type 1.
+inline void writeDumpRow(std::ofstream& file, const LammpsDump& d, std::size_t i) {
+  const float r = (i < d.radii.size()) ? d.radii[i] : 1.0f;
+  std::array<float, 3> v{};
+  if (3 * i + 2 < d.vel.size())
+    v = {d.vel[3 * i], d.vel[3 * i + 1], d.vel[3 * i + 2]};
+  std::array<float, 4> q{0, 0, 0, 1};  // (x,y,z,w) input
+  if (4 * i + 3 < d.quat.size())
+    q = {d.quat[4 * i], d.quat[4 * i + 1], d.quat[4 * i + 2], d.quat[4 * i + 3]};
+  const int type = (i < d.types.size()) ? d.types[i] : 1;
+  file << (i + 1) << " " << type << " " << d.pos[3 * i] << " " << d.pos[3 * i + 1] << " "
+       << d.pos[3 * i + 2] << " " << r << " " << v[0] << " " << v[1] << " " << v[2] << " " << q[3]
+       << " " << q[0] << " " << q[1] << " " << q[2] << "\n";
+}
+
+inline void writeLammpsDump(const std::string& filename, const LammpsDump& d) {
+  const std::size_t n = d.pos.size() / 3;
+  const DumpBounds box = dumpBounds(d);
   std::ofstream file(filename);
   if (!file)
     throw std::runtime_error("Could not open file for writing: " + filename);
-  file << "ITEM: TIMESTEP\n" << step << "\n";
+  file << "ITEM: TIMESTEP\n" << d.step << "\n";
   file << "ITEM: NUMBER OF ATOMS\n" << n << "\n";
   file << "ITEM: BOX BOUNDS";
-  for (const bool p : periodic)
+  for (const bool p : d.periodic)
     file << (p ? " pp" : " ff");
   file << "\n";
-  for (int d = 0; d < 3; ++d)
-    file << bmin[d] << " " << bmax[d] << "\n";
+  for (int k = 0; k < 3; ++k)
+    file << box.lo[k] << " " << box.hi[k] << "\n";
   file << "ITEM: ATOMS id type x y z radius vx vy vz qw qx qy qz\n";
   file << std::fixed << std::setprecision(6);
-  for (std::size_t i = 0; i < n; ++i) {
-    const float r = (i < radii.size()) ? radii[i] : 1.0f;
-    const float vx = (3 * i + 2 < vel.size()) ? vel[3 * i] : 0.0f;
-    const float vy = (3 * i + 2 < vel.size()) ? vel[3 * i + 1] : 0.0f;
-    const float vz = (3 * i + 2 < vel.size()) ? vel[3 * i + 2] : 0.0f;
-    float qx = 0, qy = 0, qz = 0, qw = 1;  // (x,y,z,w) input
-    if (4 * i + 3 < quat.size()) {
-      qx = quat[4 * i];
-      qy = quat[4 * i + 1];
-      qz = quat[4 * i + 2];
-      qw = quat[4 * i + 3];
-    }
-    const int type = (i < types.size()) ? types[i] : 1;
-    file << (i + 1) << " " << type << " " << pos[3 * i] << " " << pos[3 * i + 1] << " "
-         << pos[3 * i + 2] << " " << r << " " << vx << " " << vy << " " << vz << " " << qw << " "
-         << qx << " " << qy << " " << qz << "\n";
-  }
+  for (std::size_t i = 0; i < n; ++i)
+    writeDumpRow(file, d, i);
 }
 
 // Scalar-SDF ImageData VTI (ParaView), x-fastest grid [rx*ry*rz] of the samples generateSdf takes
