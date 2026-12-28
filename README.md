@@ -35,6 +35,7 @@ Performance-portable Discrete Element Method (DEM) particle simulation: an XPBD 
 ├── packaging/                  # peclet/dem/__init__.py, particle_builder.py, scene_particle.py, CUDA-wheel pyproject
 ├── src                         # Kokkos sources (header-only, namespace peclet::dem)
 │   ├── dem_bindings.cpp          # nanobind module entry point (the `peclet.dem` module)
+│   ├── dem_bindings_*.hpp        # the bindings' parts: input checks, array conversions, the Diagnostics class
 │   ├── sim.hpp                   # Simulation facade: the host-facing setters/getters, walls, steppers, MPI driver state
 │   ├── shape_registry.hpp        # ShapeRegistry (Simulation's base): shapes, shells, inertias + the device upload
 │   ├── step_solve.hpp            # Single-rank step drivers: demStep, computeOverlaps, contact-buffer sizing
