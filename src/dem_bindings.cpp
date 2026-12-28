@@ -133,6 +133,14 @@ void warnAfterSteps(const char* message) {
   if (PyErr_WarnEx(PyExc_UserWarning, message, 1) < 0)
     throw nb::python_error();
 }
+void warnWithoutVelocitySolve(Simulation& s) {
+  if (s.takeVelocityNotice())
+    warnAfterSteps(
+        "the velocity solve is off (0 velocity iterations, the default) while gravity or an "
+        "external force acts: supported particles stay where they are, but their velocity grows as "
+        "g t and is wrong for everything that reads it. Call set_solver_iterations(pos, vel) with "
+        "vel > 0, for example (10, 8).");
+}
 
 /// The developer tier: a view onto one Simulation (no state of its own). Bound as
 /// `Simulation.diagnostics`; the property keeps the Simulation alive.
@@ -492,8 +500,14 @@ NB_MODULE(_dem, m) {
             s.setSolverIterations(pos, vel);
           },
           nb::arg("pos"), nb::arg("vel"),
-          "Set the XPBD position- and velocity-solve iteration counts. `vel` defaults to 0 (no "
-          "velocity solve, hence no restitution).")
+          "Set the XPBD position- and velocity-solve iteration counts. `vel` defaults to 0: no "
+          "velocity solve, hence no restitution, and under gravity or an external force the "
+          "velocity of supported particles grows as g t although they do not move. The first such "
+          "step says so in a UserWarning (on rank 0). Set it, 8 for example, whenever a load "
+          "acts.")
+      .def_prop_ro(
+          "solver_iterations", &Simulation::solverIterations,
+          "The position- and velocity-solve iteration counts (pos, vel) of set_solver_iterations.")
       .def(
           "set_hertz_material",
           [](Simulation& s, int mat, float youngs, float poisson) {
@@ -877,10 +891,16 @@ NB_MODULE(_dem, m) {
           "Zero-copy (N,) device array of per-particle inverse mass (NumPy view on host, "
           "DLPack/CuPy on GPU) — read-only use; needed for stiff-safe drag integration.")
       // ---- stepping -------------------------------------------------------------------------
-      .def("step", &Simulation::step, nb::arg("n") = 1,
-           "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
-           "called). One rank only: after init_mpi on more than one rank it raises RuntimeError; "
-           "use step_mpi.")
+      .def(
+          "step",
+          [](Simulation& s, int n) {
+            s.step(n);
+            warnWithoutVelocitySolve(s);
+          },
+          nb::arg("n") = 1,
+          "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
+          "called). One rank only: after init_mpi on more than one rank it raises RuntimeError; "
+          "use step_mpi.")
       .def("relax", &Simulation::relax, nb::arg("n") = 1,
            "Run `n` dynamics-free RELAXATION substeps: overlap removal only, no gravity and no "
            "velocity update -- the growth-packing protocol's settle move (dt = 0 inside; the "
@@ -1079,6 +1099,7 @@ NB_MODULE(_dem, m) {
                   "distributed step has no sleeping: settled particles stay awake, "
                   "unlike in step(). Call set_sleeping(False) to state that and silence "
                   "this message.");
+            warnWithoutVelocitySolve(s);
           },
           nb::arg("n") = 1,
           "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "

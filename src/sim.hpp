@@ -207,6 +207,23 @@ class Simulation : public ShapeRegistry {
     P_.positionIterations = pos;
     P_.velocityIterations = vel;
   }
+  /// (position, velocity) iterations.
+  std::tuple<int, int> solverIterations() const {
+    return {P_.positionIterations, P_.velocityIterations};
+  }
+  /// True ONCE, on rank 0: the velocity solve is off while gravity or, on this rank, an external
+  /// force acts. A contact then holds a body through the position solve only, and its velocity
+  /// keeps growing. The binding turns it into a warning.
+  bool takeVelocityNotice() {
+    if (velocityNoticeGiven_ || P_.velocityIterations > 0)
+      return false;
+#ifdef PECLET_DEM_MPI
+    if (halo_->rank() != 0)
+      return false;
+#endif
+    velocityNoticeGiven_ = gravityOn(P_) || (outsideChanges(P_) & kLoaded);
+    return velocityNoticeGiven_;
+  }
   // Select the single-GPU collision solves: true (default) = colored Gauss–Seidel for both the
   // restitution and the overlap solve, false = count-averaged Jacobi (legacy). For A/B validation.
   void setVelocityUseGS(bool useGS) { P_.velocityUseGS = useGS; }
@@ -1213,6 +1230,7 @@ class Simulation : public ShapeRegistry {
 
  private:
   bool dtSet_ = false;  // set_dt was called: every stepper checks it (no silent default)
+  bool velocityNoticeGiven_ = false;  // takeVelocityNotice: once per simulation
 #ifdef PECLET_DEM_MPI
   bool sleepingNoticeGiven_ = false;  // takeSleepingNotice: once per simulation
 #endif

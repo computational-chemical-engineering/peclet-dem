@@ -3,7 +3,8 @@
 `step`, `relax` and `step_hertz` see only the particles of their own rank: two spheres that approach
 each other from two ranks would fly through one another without a word. After `init_mpi` on more than
 one rank these calls raise and name the call to use; on one rank they are allowed and unchanged.
-Sleeping is not part of the distributed step: `step_mpi` says so once, on rank 0.
+Sleeping is not part of the distributed step: `step_mpi` says so once, on rank 0, as it does for
+gravity without a velocity solve.
 """
 import warnings
 
@@ -86,12 +87,12 @@ def test_one_rank_steppers_refuse_or_agree():
     assert np.abs(got - want).max() < 1e-5
 
 
-def _messages(s, calls):
+def _messages(s, calls, about="sleeping"):
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         for _ in range(calls):
             s.step_mpi(1)
-    return [str(w.message) for w in caught if "sleeping" in str(w.message)]
+    return [str(w.message) for w in caught if about in str(w.message)]
 
 
 @skip_unless_mpi
@@ -132,6 +133,17 @@ def test_a_notice_turned_into_an_error_stops_no_rank():
     assert np.array_equal(ends[0][1], ends[1][1]), "the steps must be complete on every rank"
 
 
+@skip_unless_mpi
+def test_velocity_solve_notice():
+    """Gravity with 0 velocity iterations: one message, on rank 0."""
+    comm = MPI.COMM_WORLD
+    s = _pair(_mine(comm), distributed=True, gravity=(0.0, 0.0, -9.81))
+    s.set_solver_iterations(20, 0)
+    s.set_sleeping(False)
+    got = comm.allgather(len(_messages(s, 3, "velocity solve")))
+    assert got == [1] + [0] * (comm.size - 1), f"one notice, on rank 0 only; got {got}"
+
+
 if __name__ == "__main__":
     script_main(test_one_rank_steppers_refuse_or_agree, test_sleeping_notice,
-                test_a_notice_turned_into_an_error_stops_no_rank)
+                test_a_notice_turned_into_an_error_stops_no_rank, test_velocity_solve_notice)

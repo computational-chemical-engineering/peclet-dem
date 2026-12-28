@@ -206,7 +206,13 @@ class Simulation:
 
     def set_solver_iterations(self, pos: int, vel: int) -> None:
         """
-        Set the XPBD position- and velocity-solve iteration counts. `vel` defaults to 0 (no velocity solve, hence no restitution).
+        Set the XPBD position- and velocity-solve iteration counts. `vel` defaults to 0: no velocity solve, hence no restitution, and under gravity or an external force the velocity of supported particles grows as g t although they do not move. The first such step says so in a UserWarning (on rank 0). Set it, 8 for example, whenever a load acts.
+        """
+
+    @property
+    def solver_iterations(self) -> tuple[int, int]:
+        """
+        The position- and velocity-solve iteration counts (pos, vel) of set_solver_iterations.
         """
 
     def set_hertz_material(self, mat: int, youngs: float, poisson: float) -> None:
