@@ -47,6 +47,7 @@ Performance-portable Discrete Element Method (DEM) particle simulation: an XPBD 
 │   ├── contact_preprocessing.hpp # Contact -> manifold reduction
 │   ├── solve_driver.hpp          # The shared XPBD contact-solve driver (velocity + position, coloured GS)
 │   ├── solve_driver_force.hpp    # The force-based (explicit Hertz-Mindlin) step driver
+│   ├── coloring_checks.hpp       # Test-only checks of the solve's graph colorings (diagnostics)
 │   ├── solver_velocity.hpp       # Manifold velocity solve (restitution impulse)
 │   ├── solver_position.hpp       # XPBD position solve (overlap removal)
 │   ├── solver_friction.hpp       # Coulomb friction cluster

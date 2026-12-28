@@ -511,7 +511,7 @@ Changes:
      - the one-shot lambda (`:1606-1607`);
      - `PositionContactSweep::solveOne` (`idA/idB`);
      - the colouring vertex mapping in every fine colouring;
-     - `debugColoringConflicts` (`src/sim.hpp:933`).
+     - `coloringConflicts` (`src/coloring_checks.hpp`).
    - Keys, labels and side flags keep reading `m.bodyA` through `keyIdx` and `realIdx`, so the
      ledger, grounded levels and side flags stay per body.
 6. **Seed** (one kernel per phase, once the solve views exist, §4.5). Each copy slot gets its base's
