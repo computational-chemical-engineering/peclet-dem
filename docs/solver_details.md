@@ -407,7 +407,8 @@ periodic axes and commits it with the integrated orientation. The velocity is **
 from the position change — it was already set in §4/§5.
 
 **Island sleeping** (`src/sleeping.hpp`, `set_sleeping(...)`, default **on**; requires gravity and
-no external force/torque, inert under MPI). A grounded real body whose motion stayed below
+no external force/torque). It is not part of the distributed step: under `step_mpi` nothing falls
+asleep, and the first call says so once, on rank 0. A grounded real body whose motion stayed below
 `threshold_scale ×` the resting floor for `consecutive` substeps is put to sleep (velocity zeroed,
 integration skipped). A manifold with both endpoints asleep (a static wall counts as asleep) drops
 out of the colouring, the sweeps and the multilevel hierarchy, so a fully settled bed collapses to

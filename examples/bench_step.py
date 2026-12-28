@@ -42,11 +42,11 @@ s.enable_mpi_step(rcut, sync_every=int(os.environ.get('M','1')), forward_rotatio
 
 s.set_dt(dt)
 for _ in range(warmup):
-    s.step()
+    s.step_mpi()
 comm.Barrier()
 t0 = time.perf_counter()
 for _ in range(nsteps):
-    s.step()
+    s.step_mpi()
 comm.Barrier()
 dt_ms = (time.perf_counter() - t0) / nsteps * 1e3
 ng = s.num_ghost

@@ -268,7 +268,8 @@ class Simulation : public ShapeRegistry {
   /// instead of the PGS normal impulse diverging; its velocity is re-zeroed each substep so no
   /// momentum accumulates. It wakes only when disturbed (fast approaching neighbour, contact-set
   /// change, moving wall).
-  /// Requires gravity on and no external (CFD-DEM drag) force; inert under MPI.
+  /// Requires gravity on and no external (CFD-DEM drag) force; not part of the distributed step
+  /// (takeSleepingNotice).
   /// wake_on_lost_contact additionally wakes a sleeper whose support disappeared (rule (b));
   /// immovable_frac is the sleeper's effective inverse-mass fraction in the solve (0 = exactly
   /// immovable; the default 0.01 keeps it 100x a grain's mass but not infinitely rigid).
@@ -370,6 +371,7 @@ class Simulation : public ShapeRegistry {
   /// loop; the (e, mu) pairs come from the impulse solver's material tables).
   void stepHertz(int substeps, float skin_frac) {
     requireDt("step_hertz");
+    requireOneRank("step_hertz", "use step_hertz_mpi(substeps)");
     demStepHertz(P_, P_.dt, substeps, skin_frac);
   }
   void setGlobalScale(float s) {
@@ -773,6 +775,7 @@ class Simulation : public ShapeRegistry {
   /// Advance `n` XPBD substeps of the stored dt (set_dt first; suite/docs/NAMING.md 1.5).
   void step(int n = 1) {
     requireDt("step");
+    requireOneRank("step", "use step_mpi(n)");
     P_.splitStats.mlHubAggregated = 0;  // split_stats: max over this call's substeps
     for (int i = 0; i < n; ++i)
       demStep(P_);
@@ -781,6 +784,7 @@ class Simulation : public ShapeRegistry {
   /// the growth-packing protocol's "settle" move. Runs the pipeline with dt = 0 and restores the
   /// stored dt afterwards; does not require set_dt.
   void relax(int n = 1) {
+    requireOneRank("relax", "it has no distributed counterpart: relax on one rank before init_mpi");
     const float dt = P_.dt;
     P_.dt = 0.0f;
     P_.splitStats.mlHubAggregated = 0;
@@ -824,7 +828,8 @@ class Simulation : public ShapeRegistry {
                    {std::get<0>(gsize), std::get<1>(gsize), std::get<2>(gsize)},
                    {std::get<0>(periodic), std::get<1>(periodic), std::get<2>(periodic)}, comm);
   }
-  // Enable the distributed step. rcut is a LOWER bound on the ghost-band width: the XPBD step
+  // Set the options of step_mpi / step_hertz_mpi; it does not redirect step() (see
+  // requireOneRank). rcut is a LOWER bound on the ghost-band width: the XPBD step
   // uses max(rcut, 2.1 R_max) with R_max the GLOBAL maximum radius, re-evaluated every step
   // (growth included -- the same band as the single-rank periodic ghosts), so rcut <= 0 means
   // exactly the contact reach; sync_every: owner/ghost reconciliation interval; conservation is
@@ -901,6 +906,17 @@ class Simulation : public ShapeRegistry {
     P_.hertzPrevCount = 0;
     P_.hertzNumPairs = -1;
     mpiGidsGlobal_ = true;
+  }
+  /// True ONCE, on rank 0: sleeping would act on this simulation on one rank (the condition of
+  /// demStep) and the distributed step has no sleeping. The binding turns it into a warning.
+  bool takeSleepingNotice() {
+    const F3 g = P_.gravity;
+    const bool wouldSleep = P_.sleepingEnabled && (g.x != 0.0f || g.y != 0.0f || g.z != 0.0f) &&
+                            !P_.extForceActive && !P_.extTorqueActive;
+    if (!wouldSleep || sleepingNoticeGiven_ || halo_->rank() != 0)
+      return false;
+    sleepingNoticeGiven_ = true;
+    return true;
   }
   void stepMpi(int nsteps) {
     requireDt("step_mpi");
@@ -1195,10 +1211,29 @@ class Simulation : public ShapeRegistry {
 
  private:
   bool dtSet_ = false;  // set_dt was called: every stepper checks it (no silent default)
+#ifdef PECLET_DEM_MPI
+  bool sleepingNoticeGiven_ = false;  // takeSleepingNotice: once per simulation
+#endif
   void requireDt(const char* who) const {
     if (!dtSet_)
       throw std::runtime_error(std::string(who) +
                                ": call set_dt(dt) first (there is no default time step)");
+  }
+  /// The one-rank steppers read no halo: after init_mpi on several ranks each rank would move its
+  /// own particles as if alone and contacts across rank faces would be lost without a word.
+  void requireOneRank([[maybe_unused]] const char* who,
+                      [[maybe_unused]] const char* instead) const {
+#ifdef PECLET_DEM_MPI
+    if (!halo_->inited())
+      return;
+    int size = 1;
+    MPI_Comm_size(halo_->comm(), &size);
+    if (size > 1)
+      throw std::runtime_error(
+          std::string(who) + ": this simulation is distributed (init_mpi) over " +
+          std::to_string(size) + " ranks and " + who +
+          " would move each rank's particles as if they were alone; " + instead);
+#endif
   }
   // (Re)upload just the small WallSdf array (velocity fields change every step for a vibrating
   // wall; the grid samples are uploaded once in addSdfWall).

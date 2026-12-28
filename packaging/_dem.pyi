@@ -413,17 +413,17 @@ class Simulation:
 
     def step(self, n: int = 1) -> None:
         """
-        Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never called).
+        Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never called). One rank only: after init_mpi on more than one rank it raises RuntimeError; use step_mpi.
         """
 
     def relax(self, n: int = 1) -> None:
         """
-        Run `n` dynamics-free RELAXATION substeps: overlap removal only, no gravity and no velocity update -- the growth-packing protocol's settle move (dt = 0 inside; the stored dt is untouched and set_dt is not required).
+        Run `n` dynamics-free RELAXATION substeps: overlap removal only, no gravity and no velocity update -- the growth-packing protocol's settle move (dt = 0 inside; the stored dt is untouched and set_dt is not required). One rank only, with no distributed counterpart: after init_mpi on more than one rank it raises RuntimeError.
         """
 
     def step_hertz(self, substeps: int = 1, skin_frac: float = 0.30000001192092896) -> None:
         """
-        Advance `substeps` explicit soft-sphere Hertz-Mindlin steps of the time step set by set_dt (spheres, SDF walls, non-periodic): viscoelastic Hertz normal force + Mindlin shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a fraction of the radius.
+        Advance `substeps` explicit soft-sphere Hertz-Mindlin steps of the time step set by set_dt (spheres, SDF walls, non-periodic): viscoelastic Hertz normal force + Mindlin shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a fraction of the radius. One rank only: after init_mpi on more than one rank it raises RuntimeError; use step_hertz_mpi.
         """
 
     @property
@@ -448,7 +448,7 @@ class Simulation:
 
     def compute_overlaps(self) -> float:
         """
-        Measure and return the maximum pair interpenetration of the current committed state.
+        Measure and return the maximum pair interpenetration of the current committed state. It sees this rank's particles only: in a distributed run a pair across a rank face is not counted.
         """
 
     def get_sdf_grid(self, resolution: tuple[int, int, int]) -> NDArray[numpy.float32]:
@@ -473,7 +473,7 @@ class Simulation:
 
     def set_sleeping(self, enabled: bool, threshold_scale: float = 2.0, consecutive: int = 64, wake_scale: float = 40.0, wake_on_lost_contact: bool = False, immovable_frac: float = 0.009999999776482582) -> None:
         """
-        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity and no external force; inert under MPI.
+        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity and no external force. The distributed step (step_mpi) has no sleeping, on any number of ranks: nothing falls asleep there, and the first step_mpi of a simulation with gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) silences it).
         """
 
     @property
@@ -520,12 +520,12 @@ class Simulation:
 
     def enable_mpi_step(self, rcut: float = 0.0, sync_every: int = 1, forward_rotation: bool = True, rebalance_every: int = 0, verlet_skin: float = 0.0) -> None:
         """
-        Enable the distributed step: ghost-band width rcut (a lower bound -- step_mpi widens it to the contact reach plus a drift slack and the prediction allowance, max(rcut, 2.1 x the global maximum radius + 0.25 x it + P), so the default 0 means exactly that), sync_every (the owner/ghost reconciliation interval; conservation is exact at any value -- a body updated from several places is solved through copies, mass-split for the projection-form phases and exclusively held by one rank per sync interval for the g = 0 one-shot restitution sweep -- larger sync_every means more lag, fewer messages), rotation forwarding, the load-rebalance interval in steps (0 = fixed decomposition; every step also votes, in the same reduction as the band, whether any body has drifted more than the slack outside its owner's block, and migrates it if so -- ownership is therefore not fixed across a run, and ghost selection uses the domain-clamped position on non-periodic axes), and the Verlet ghost-reuse skin (0 = rebuild the halo topology every substep; >0 = reuse it until a particle moves > skin, and P above is the skin instead of the predicted displacement).
+        Set the options of the distributed steppers step_mpi and step_hertz_mpi. It only stores them: it moves nothing, and step() does not become the distributed step (on more than one rank step() raises). Options: ghost-band width rcut (a lower bound -- step_mpi widens it to the contact reach plus a drift slack and the prediction allowance, max(rcut, 2.1 x the global maximum radius + 0.25 x it + P), so the default 0 means exactly that), sync_every (the owner/ghost reconciliation interval; conservation is exact at any value -- a body updated from several places is solved through copies, mass-split for the projection-form phases and exclusively held by one rank per sync interval for the g = 0 one-shot restitution sweep -- larger sync_every means more lag, fewer messages), rotation forwarding, the load-rebalance interval in steps (0 = fixed decomposition; every step also votes, in the same reduction as the band, whether any body has drifted more than the slack outside its owner's block, and migrates it if so -- ownership is therefore not fixed across a run, and ghost selection uses the domain-clamped position on non-periodic axes), and the Verlet ghost-reuse skin (0 = rebuild the halo topology every substep; >0 = reuse it until a particle moves > skin, and P above is the skin instead of the predicted displacement).
         """
 
     def step_mpi(self, n: int = 1) -> None:
         """
-        Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, with halo exchange.
+        Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, with halo exchange. Island sleeping (set_sleeping) is not part of it.
         """
 
     def step_hertz_mpi(self, substeps: int = 1, skin_frac: float = 0.30000001192092896) -> None:

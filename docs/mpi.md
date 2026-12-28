@@ -33,12 +33,25 @@ sim.enable_mpi_step(rcut=0.0, sync_every=1,              # band lower bound (0 =
                     forward_rotation=True,               # False = spheres (skips quaternion forward)
                     rebalance_every=0)                   # >0 = re-decompose by particle count every N steps
 sim.step_mpi(n)                                          # advance n steps with halo exchange
+                                                         # (step / relax / step_hertz raise on > 1 rank)
 sim.rebalance()                                          # force a load rebalance now (returns new owned count)
 sim.migrate_to_weights(w, align=1)                       # co-rebalance onto the weighted ORB of per-cell weights
                                                          # w (x-fastest over `cells`); align = flow's return value
 # diagnostics: sim.rank, sim.num_ghost (properties);
 #              sim.diagnostics.mpi_rebuilds / .mpi_gathers (ghost-reuse ratio)
 ```
+
+`enable_mpi_step` only stores the options of `step_mpi` / `step_hertz_mpi`; it does not turn `step`
+into the distributed step. The one-rank steppers `step`, `relax` and `step_hertz` see only the
+particles of their own rank, so after `init_mpi` on more than one rank they raise `RuntimeError`
+(on one rank they are allowed and unchanged). `relax` has no distributed counterpart: relax a packing
+on one rank before `init_mpi`. Island sleeping (`set_sleeping`, on by default) is not part of the
+distributed step; the first `step_mpi` of a simulation with gravity and sleeping on says so in one
+warning on rank 0 (`set_sleeping(False)` silences it). Two things differ from one rank without an
+error or a message:
+`compute_overlaps()` measures this rank's own particles only, so a pair across a rank face is not
+counted, and the thermostat (`set_thermostat`) scales each rank's particles by that rank's own
+temperature.
 
 ### Implementation
 - `src/mpi_halo.hpp` (`ParticleHalo`) — a thin wrapper over core's

@@ -127,6 +127,13 @@ int shape_kind(const std::string& name, const char* who) {
       std::string(who) + ": expected 'sphere', 'hollow_cylinder' or 'box', got '" + name + "'");
 }
 
+// A UserWarning at the caller's line. A stepper gives it after its steps: a filter may turn it into
+// an exception, and one rank that stops before a step leaves the others waiting in it.
+void warnAfterSteps(const char* message) {
+  if (PyErr_WarnEx(PyExc_UserWarning, message, 1) < 0)
+    throw nb::python_error();
+}
+
 /// The developer tier: a view onto one Simulation (no state of its own). Bound as
 /// `Simulation.diagnostics`; the property keeps the Simulation alive.
 struct Diagnostics {
@@ -867,18 +874,21 @@ NB_MODULE(_dem, m) {
       // ---- stepping -------------------------------------------------------------------------
       .def("step", &Simulation::step, nb::arg("n") = 1,
            "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
-           "called).")
+           "called). One rank only: after init_mpi on more than one rank it raises RuntimeError; "
+           "use step_mpi.")
       .def("relax", &Simulation::relax, nb::arg("n") = 1,
            "Run `n` dynamics-free RELAXATION substeps: overlap removal only, no gravity and no "
            "velocity update -- the growth-packing protocol's settle move (dt = 0 inside; the "
-           "stored dt is untouched and set_dt is not required).")
+           "stored dt is untouched and set_dt is not required). One rank only, with no distributed "
+           "counterpart: after init_mpi on more than one rank it raises RuntimeError.")
       .def("step_hertz", &Simulation::stepHertz, nb::arg("substeps") = 1,
            nb::arg("skin_frac") = 0.3f,
            "Advance `substeps` explicit soft-sphere Hertz-Mindlin steps of the time step set by "
            "set_dt (spheres, SDF walls, non-periodic): viscoelastic Hertz normal force + Mindlin "
            "shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, "
            "stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a "
-           "fraction of the radius.")
+           "fraction of the radius. One rank only: after init_mpi on more than one rank it raises "
+           "RuntimeError; use step_hertz_mpi.")
       // ---- read-out -------------------------------------------------------------------------
       .def_prop_ro("num_particles", &Simulation::numParticles, "The number of particles.")
       .def_prop_ro(
@@ -894,7 +904,9 @@ NB_MODULE(_dem, m) {
           "docs/archive/packing_investigation.md). compute_overlaps() measures the committed "
           "state.")
       .def("compute_overlaps", &Simulation::computeOverlaps,
-           "Measure and return the maximum pair interpenetration of the current committed state.")
+           "Measure and return the maximum pair interpenetration of the current committed state. "
+           "It sees this rank's particles only: in a distributed run a pair across a rank face is "
+           "not counted.")
       .def(
           "get_sdf_grid",
           [](Simulation& s, std::tuple<int, int, int> res) {
@@ -951,7 +963,10 @@ NB_MODULE(_dem, m) {
           "above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact "
           "additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's "
           "effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity "
-          "and no external force; inert under MPI.")
+          "and no external force. The distributed step (step_mpi) has no sleeping, on any number "
+          "of ranks: nothing falls asleep there, and the first step_mpi of a simulation with "
+          "gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) "
+          "silences it).")
       .def_prop_ro("sleeping", &Simulation::sleeping, "Whether island sleeping is enabled.")
       .def_prop_ro(
           "num_asleep", [](Simulation& s) { return s.numAsleep(); },
@@ -1022,7 +1037,10 @@ NB_MODULE(_dem, m) {
           },
           nb::arg("rcut") = 0.0, nb::arg("sync_every") = 1, nb::arg("forward_rotation") = true,
           nb::arg("rebalance_every") = 0, nb::arg("verlet_skin") = 0.0,
-          "Enable the distributed step: ghost-band width rcut (a lower bound -- step_mpi widens "
+          "Set the options of the distributed steppers step_mpi and step_hertz_mpi. It only stores "
+          "them: it moves nothing, and step() does not become the distributed step (on more than "
+          "one rank step() raises). Options: ghost-band width rcut (a lower bound -- step_mpi "
+          "widens "
           "it to the contact reach plus a drift slack and the prediction allowance, "
           "max(rcut, 2.1 x the global maximum radius + 0.25 x it + P), so the default 0 means "
           "exactly that), sync_every (the owner/ghost reconciliation interval; conservation is "
@@ -1036,9 +1054,20 @@ NB_MODULE(_dem, m) {
           "domain-clamped position on non-periodic axes), and the Verlet ghost-reuse skin (0 = "
           "rebuild the halo topology every substep; >0 = reuse it until a particle moves > skin, "
           "and P above is the skin instead of the predicted displacement).")
-      .def("step_mpi", &Simulation::stepMpi, nb::arg("n") = 1,
-           "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "
-           "with halo exchange.")
+      .def(
+          "step_mpi",
+          [](Simulation& s, int n) {
+            s.stepMpi(n);
+            if (s.takeSleepingNotice())
+              warnAfterSteps(
+                  "step_mpi: island sleeping is on (set_sleeping, the default) but the "
+                  "distributed step has no sleeping: settled particles stay awake, "
+                  "unlike in step(). Call set_sleeping(False) to state that and silence "
+                  "this message.");
+          },
+          nb::arg("n") = 1,
+          "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "
+          "with halo exchange. Island sleeping (set_sleeping) is not part of it.")
       .def("step_hertz_mpi", &Simulation::stepHertzMpi, nb::arg("substeps") = 1,
            nb::arg("skin_frac") = 0.3f,
            "Advance `substeps` distributed explicit Hertz-Mindlin (force-based) steps of the time "

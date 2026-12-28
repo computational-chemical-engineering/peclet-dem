@@ -114,7 +114,9 @@ array's 4th column is the INVERSE mass, but `w = 0` is remapped to 1 (`dem_bindi
 so a fixed body needs `set_inv_mass` with 0 after `set_positions`.
 
 **1.0.0 API traps (packages E + F, 2026-09-08).** A stepper called before `set_dt` raises
-`RuntimeError` — there is no default time step, and `relax(n)` is the only exception. Every
+`RuntimeError` — there is no default time step, and `relax(n)` is the only exception. After
+`init_mpi` on more than one rank `step` / `relax` / `step_hertz` raise too (`requireOneRank`): they
+move each rank's particles as if alone; `enable_mpi_step` only stores options. Every
 per-particle setter raises if its row count is not `num_particles`, and `set_positions` raises past
 `capacity`, where all four used to corrupt or silently truncate (`set_velocities` read an `(N,4)`
 input as `(N,3)` and mis-indexed every row after the first). `get_sdf_grid((rx, ry, rz))` returns a
