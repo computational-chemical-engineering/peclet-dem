@@ -232,7 +232,7 @@ def _resolve_degenerate_frame(evals, evecs, rel_tol=1e-2):
     degenerate tensor (sphere, cube) yields exactly the input frame; non-degenerate axes are
     untouched.
     """
-    scale = max(float(evals.max()), 1e-30)
+    scale = float(evals.max())
     R = evecs.copy()
     i = 0
     while i < 3:
@@ -334,7 +334,7 @@ def build_particle(
         mass, com_b, tensor_b = _mass_properties(phi, coords, density)
         inertia = np.diag(tensor_b).copy()
         off = np.abs(tensor_b - np.diag(inertia)).max()
-        if off > 0.02 * max(inertia.max(), 1e-12):
+        if off > 0.02 * inertia.max():
             warnings.warn(
                 f"principal alignment residual off-diagonal inertia {off:.3g} is large relative to "
                 "the principal moments; increase resolution.",
@@ -345,14 +345,15 @@ def build_particle(
         mass = mass0
         inertia = np.diag(tensor).copy()
         off = np.abs(tensor - np.diag(inertia)).max()
-        if off > 0.02 * max(inertia.max(), 1e-12):
+        if off > 0.02 * inertia.max():
             warnings.warn(
                 "align_principal=False but the inertia tensor has significant off-diagonal terms; "
                 "the solver's diagonal-inertia model will be inexact for this orientation.",
                 stacklevel=2,
             )
 
-    inertia = np.maximum(inertia, 1e-12)
+    # A body of a single node has none: keep the inverse finite, on the scale of the box in any units.
+    inertia = np.maximum(inertia, 1e-12 * mass * float(np.sum((hi0 - lo0) ** 2)))
     inv_inertia_unit = mass / inertia  # unit-mass diagonal inverse inertia
 
     # 3. Surface point shell from marching cubes on the (body-frame) grid, thinned to a controlled

@@ -24,6 +24,10 @@
 
 namespace peclet::dem {
 
+/// Smallest point spacing of a tube's surface shell, as a fraction of its radius: a thin wall would
+/// otherwise ask for millions of points.
+inline constexpr float kMinShellSpacing = 1e-3f;
+
 /// Host-side shape registry (Layer 1). The device Views (P_.shapes / P_.shell / P_.sdfGrid) are
 /// rebuilt from the host vectors by uploadShapes(), which is what assigns each shape its
 /// shellOffset and grid offset into the shared pools. Keeping the authoritative copy on the host is
@@ -52,19 +56,18 @@ class ShapeRegistry {
     if (shape_type == HOLLOW_CYLINDER) {
       params = F4{radius, height, thickness, 0};
       // Dynamic spacing (faithful to CUDA): >=4 pts across thickness, >=20 around circumference.
+      // The limits are fractions of the radius: they bound the number of points in any unit.
       float min_dim = std::min(radius, thickness);
-      if (min_dim < 1e-4f)
+      if (min_dim < 1e-4f * radius)
         min_dim = radius;  // safety if thickness 0
-      float spacing = std::min(radius * 0.3f, min_dim * 0.5f);
-      if (spacing < 1e-3f)
-        spacing = 1e-3f;
+      const float spacing =
+          std::max(std::min(radius * 0.3f, min_dim * 0.5f), kMinShellSpacing * radius);
       shell = genCylinderShell(radius, height, thickness, spacing);
       bound = std::sqrt(radius * radius + 0.25f * height * height);
     } else if (shape_type == BOX) {
       // Cube with half-extent = radius (side = 2*radius).
       params = F4{radius, radius, radius, 0};
-      float spacing = std::max(radius * 0.5f, 1e-3f);
-      shell = genBoxShell(radius, radius, radius, spacing);
+      shell = genBoxShell(radius, radius, radius, radius * 0.5f);
       bound = std::sqrt(3.0f) * radius;
     } else {
       shape_type = SPHERE;
@@ -87,16 +90,16 @@ class ShapeRegistry {
       float term_r = r_out * r_out + r_in * r_in;
       float I_zz = 0.5f * term_r;
       float I_xx = (1.0f / 12.0f) * (3.0f * term_r + height * height);
-      if (I_xx > 1e-6f) {
+      if (I_xx > 0.0f) {
         ix = 1.0f / I_xx;
         iy = 1.0f / I_xx;
       }
-      if (I_zz > 1e-6f)
+      if (I_zz > 0.0f)
         iz = 1.0f / I_zz;
     } else if (shape_type == BOX) {
       float L = 2.0f * radius;
       float I = (1.0f / 6.0f) * L * L;
-      if (I > 1e-6f) {
+      if (I > 0.0f) {
         ix = iy = iz = 1.0f / I;
       }
     }
@@ -356,7 +359,7 @@ class ShapeRegistry {
     // Pitch: fine enough that the shell resolves the body, coarse enough not to explode the
     // contact buffers -- ~1/12 of the bounding radius matches the density of the hand-written
     // cylinder/box shells.
-    const float pitch = std::max(boundingRadius / 12.0f, 1e-4f);
+    const float pitch = boundingRadius / 12.0f;
     const float r = boundingRadius * 1.05f;
     const std::vector<peclet::core::Vec3<float>> pts =
         g::surfacePoints<float>(b.view(), node, pitch, peclet::core::Vec3<float>{-r, -r, -r},
