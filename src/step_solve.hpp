@@ -155,11 +155,10 @@ inline void rampGrowth(Particles& P) {
 
 /// The contact solve of a substep with island sleeping. Wake any sleeper actually disturbed (fast
 /// approaching neighbour, or a change in its contact set), then flag the frozen (both-asleep)
-/// manifolds/contacts and give every sleeper effective inverse mass 0 for the solve. Swapping
-/// P.invMass -> P.invMassEff makes a sleeper immovable everywhere in the driver (both-asleep
-/// constraints become no-ops; the exclusion just skips their now-wasted colouring/sweeps/hierarchy
-/// work), so the solve is unchanged for awake bodies and the ledger still carries the frozen force
-/// network. `vRest`: the resting floor, 2 dt |g|.
+/// manifolds/contacts, which stay out of the solve, and give every sleeper a small effective
+/// inverse mass by swapping P.invMass -> P.invMassEff. It is a relief for an awake body wedged
+/// between sleepers, inside the solve only: the sleepers are held again afterwards. The ledger
+/// still carries the frozen force network. `vRest`: the resting floor, 2 dt |g|.
 inline void solveWithSleepers(Particles& P, int nc, int nm, float vRest) {
   wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * vRest, P.sleepState(),
                 P.numReal);
@@ -186,6 +185,7 @@ inline void solveWithSleepers(Particles& P, int nc, int nm, float vRest) {
     throw;
   }
   restoreInvMass();
+  freezeAsleep(P.numReal, P.asleep, P.bodyState(), P.bodyPred());
 }
 
 /// One full XPBD DEM substep over the particle SoA (mirrors simulation.cpp Simulation::step()).

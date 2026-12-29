@@ -279,9 +279,8 @@ class Simulation : public ShapeRegistry {
   /// multilevel hierarchy — so a settled bed collapses to the broad/narrow-phase floor. A sleeper
   /// keeps a small POSITIVE effective inverse mass in the solve (sleepImmovableFrac x its own;
   /// heavy but not perfectly rigid), so an awake body wedged between sleepers relieves against them
-  /// instead of the PGS normal impulse diverging; its velocity is re-zeroed each substep so no
-  /// momentum accumulates. It wakes only when disturbed (fast approaching neighbour, contact-set
-  /// change).
+  /// instead of the PGS normal impulse diverging; what it gains there is not kept, so it does not
+  /// move. It wakes only when disturbed (fast approaching neighbour, contact-set change).
   /// Requires gravity on, no external (CFD-DEM drag) force and no wall with a surface velocity; not
   /// part of the distributed step (takeSleepingNotice). wake_on_lost_contact additionally wakes a
   /// sleeper whose support disappeared (rule (b)); immovable_frac is the sleeper's effective

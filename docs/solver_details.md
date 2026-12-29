@@ -419,9 +419,11 @@ asleep, and the first call says so once, on rank 0. A grounded real body whose m
 integration skipped). A manifold with both endpoints asleep (a static wall counts as asleep) drops
 out of the colouring, the sweeps and the multilevel hierarchy, so a fully settled bed collapses to
 the broad/narrow-phase floor. A sleeper is given effective inverse mass `immovable_frac` of its own
-(0.01 by default, 0 = exactly immovable) for the solve, which keeps awake–asleep contacts correct
-without waking anything; waking is then a physics decision — a fast approaching neighbour, and
-optionally a lost contact (`wake_on_lost_contact`). The external forces and
+(0.01 by default, 0 = exactly immovable) for the solve, a relief for an awake grain wedged between
+sleepers. The motion a sleeper gains there is not kept: it stays where it fell asleep, because its
+contacts with walls and other sleepers are not solved and would not push back. Waking is then a
+physics decision — a fast approaching neighbour, and optionally a lost contact
+(`wake_on_lost_contact`). The external forces and
 torques are read at the start of every substep (`beginSleepStep`), whether they came through a
 setter or through `get_external_forces_view`: while any body carries one, nothing sleeps, and the
 sleepers wake before the predictor. A substep without sleeping (also `step_hertz`, `step_mpi`) wakes
@@ -439,8 +441,8 @@ that is not exactly zero. After a run with gas it therefore does not sleep until
 `clear_external_forces`.
 
 One case stays approximate by design: a neighbour slower than `wake_scale ×` the resting floor
-(`80 dt |g|` by default, 0.78 m/s at `dt` = 1 ms) does not wake a sleeper, which then answers as a
-body `1/immovable_frac` times its mass. A faster one wakes the grain it meets and no other, so a hit
+(`80 dt |g|` by default, 0.78 m/s at `dt` = 1 ms) does not wake a sleeper, which then stays where it
+is, however heavy the neighbour. A faster one wakes the grain it meets and no other, so a hit
 does not travel through touching sleepers: a row of five on a floor (friction 0.1), hit at its end at
 2 m/s, stays where it is instead of sliding 0.45 grain diameters, for any `wake_scale`. Where slow
 pushes, or a push through a row or a pile, matter, use `set_sleeping(False)`.

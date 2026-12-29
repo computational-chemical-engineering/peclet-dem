@@ -316,8 +316,8 @@ struct Particles {
   Kokkos::View<long long*, CpMem> bodyWinner;
   Kokkos::View<std::uint64_t*, CpMem> bodyColorMask;  // per-body committed-colour bitmask
   // --- island sleeping / freezing (single-GPU statics path; see sleeping.hpp) ---
-  // Per-REAL-body asleep flag + low-motion counter; effective inverse mass for the solve (asleep
-  // bodies + their ghosts -> 0, swapped in for the solve so a sleeper is immovable); the
+  // Per-REAL-body asleep flag + low-motion counter; effective inverse mass for the solve (small for
+  // asleep bodies + their ghosts, swapped in for the solve; they are held again after it); the
   // this-substep live contact count (contact-set-change wake) + the stored count. Per-manifold /
   // per-contact "both endpoints asleep" masks exclude a frozen island from the colouring / sweeps /
   // multilevel hierarchy (the ledger still carries their force network).
@@ -341,10 +341,9 @@ struct Particles {
   // POSITIVE value keeps the sleeper very heavy but not infinitely rigid, so an awake body wedged
   // at a frozen-pocket boundary can relieve against it instead of the PGS normal impulse diverging
   // (trapped-between-two-rigid-constraints blow-up that a settling column reliably hit, ejected via
-  // the friction cone to NaN); the sleeper's velocity is re-zeroed each substep so no momentum
-  // accumulates and both-asleep interior manifolds are still fully excluded (the speed win). 0.01 =
-  // sleeper 100x a grain's mass: stable through the 96k column + violent pour, case3 penetration
-  // and the settled-bed freeze both preserved. set_sleeping(immovable_frac=) overrides.
+  // the friction cone to NaN). The motion it gives the sleeper is not kept (freezeAsleep after the
+  // solve) and both-asleep interior manifolds are still fully excluded (the speed win). 0.01 =
+  // sleeper 100x a grain's mass. set_sleeping(immovable_frac=) overrides.
   float sleepImmovableFrac = 0.01f;
   bool extTorqueActive = false;  // set_external_torques until cleared: no sleeping, zeros included
   bool wallMoves = false;        // a wall has a surface velocity (set_wall_velocity): no sleeping

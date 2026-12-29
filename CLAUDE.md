@@ -65,7 +65,9 @@ judgement call in the moment.
 - **The PGS restitution target is Moreau's**: −e·u⁻ on every closed contact (above the resting
   threshold). Newton's 0-for-pre-separating creates energy (+13 % in one step of a dense e = 1
   cluster); Poisson keeps Newton targets (`docs/contact_physics_followups.md` §4, user 2026-09-26).
-- **Sleeping is an `invMassEff` swap around the solve call**, not a per-manifold mechanism.
+- **Sleeping is an `invMassEff` swap around the solve call**, not a per-manifold mechanism. The small
+  inverse mass is a relief inside the solve only: `freezeAsleep` runs again after it, because a sleeper
+  that kept the push of its awake neighbours crept into the wall and the sleepers behind it.
 - **Whatever the caller does to a sleeping bed wakes it in the same substep** (`beginSleepStep`,
   `src/solve_driver.hpp`). External forces, torques and writes to a body's state (awake or asleep) are
   read from the DATA, because they also come in through the zero-copy views: never go back to flags in

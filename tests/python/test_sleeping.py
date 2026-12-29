@@ -358,3 +358,38 @@ def test_only_a_new_value_wakes_sleepers(name):
     SETTERS[name](s, 0.9)
     s.step(1)
     assert s.num_asleep == 0
+
+
+def _dropped_on(mass, dt=0.01):
+    """A grain asleep on the floor under one of `mass` times its own that falls 2.3 diameters and
+    hits it below the speed that wakes a sleeper (6.7 of 7.8 m/s)."""
+    s = dem.Simulation(8)
+    s.initialize_shape("sphere", radius=R)
+    s.set_domain((-20.0, -20.0, -1.0), (20.0, 20.0, 40.0))
+    s.set_periodic(False, False, False)
+    s.set_gravity((0.0, 0.0, -G))
+    s.set_material_params(0.0, 0.0, 0.3)
+    s.set_solver_iterations(12, 8)
+    s.add_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    s.set_dt(dt)
+    s.set_positions(_f32([(0.0, 0.0, R), (0.0, 0.0, 3.8)]))
+    s.set_velocities(np.zeros((2, 3), np.float32))
+    s.set_inv_mass(_f32([1.0, 1.0 / mass]))
+    s.set_inv_inertia(_f32([[10.0] * 3, [10.0 / mass] * 3]))
+    return s
+
+
+@pytest.mark.parametrize("mass", [1.0, 10.0, 100.0])
+def test_a_push_does_not_move_a_sleeper(mass):
+    """The neighbour rests on the sleeper, which stays where it fell asleep. It used to take the
+    push as a body of 100 times its mass and to keep that motion, while its contact with the floor
+    was not solved: 0.013 (mass 10) and 0.133 (mass 100) into the floor."""
+    s = _dropped_on(mass)
+    s.step(65)
+    assert s.num_asleep == 1, "the lower grain is not asleep when the other one hits it"
+    asleep_at = np.asarray(s.get_positions())[0].copy()
+    s.step(235)
+    x = np.asarray(s.get_positions())
+    assert s.num_asleep == 2
+    assert np.array_equal(x[0], asleep_at)
+    assert x[1, 2] == pytest.approx(3 * R, abs=5e-3)

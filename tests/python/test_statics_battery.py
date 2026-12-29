@@ -60,7 +60,7 @@ def metrics(s, n):
     idx = np.random.default_rng(0).choice(n, size=min(4000, n), replace=False)
     dd, _ = cKDTree(p).query(p[idx], k=2)
     nn = float(np.median(dd[:, 1]))
-    return z95, vz, nn, ov, float(p[:, 2].min())
+    return z95, vz, nn, ov, float(p[:, 2].min()), float(s.compute_overlaps())
 
 
 def run(mode, steps, dt=0.01):
@@ -82,12 +82,13 @@ def run(mode, steps, dt=0.01):
     for _ in range(steps):
         s.step()
     wall = time.perf_counter() - t0
-    z95, vz, nn, ov, zmin = metrics(s, n)
+    z95, vz, nn, ov, zmin, deepest = metrics(s, n)
     area = (NX * SPACING) * (NY * SPACING)
     h_rcp = n * (4 / 3 * np.pi * R**3) / (area * 0.60)
     print(f"[{mode:7s}] z95 {z95:6.2f} (lattice-bed ~{LAYERS * SPACING * 0.95:.1f}, phi0.6 bed ~{h_rcp:.1f})  "
-          f"mean|vz| {vz:.4f}  nn {nn:.3f} d_p  max_overlap {ov:.4f}  zmin {zmin:.3f}  wall {wall:.0f}s")
-    return z95, vz, nn, ov, zmin
+          f"mean|vz| {vz:.4f}  nn {nn:.3f} d_p  max_overlap {ov:.4f}  deepest {deepest:.3f}  "
+          f"zmin {zmin:.3f}  asleep {s.num_asleep / n:.3f}  wall {wall:.0f}s")
+    return z95, vz, nn, ov, zmin, deepest
 
 
 # Bed-height window for z95 (the 95 % quantile of grain centres): a dense bed between the crystal
@@ -100,18 +101,20 @@ Z95_LO, Z95_HI = 0.9 * _H_CRYSTAL - R, _H_LATTICE
 
 
 def test_column_comes_to_rest():
-    z95, vz, nn, ov, zmin = run("column", steps=800)
+    z95, vz, nn, ov, zmin, deepest = run("column", steps=800)
     assert vz < 0.02, "column still moving"
     assert 0.95 < nn < 1.10, "lattice crushed or blown apart"
     assert Z95_LO < z95 < Z95_HI, f"bed height {z95:.2f} outside ({Z95_LO:.1f}, {Z95_HI:.1f}): sink or fluff"
-    assert zmin > 0.3, "grains sank through the floor"
+    assert zmin > 0.47, "grains sank into the floor"
+    assert deepest < 0.05, "grains pressed into each other or into a wall"
     assert ov < 0.05, "deep overlaps in the resting bed"
 
 
 def test_pour_collapse_relaxes():
-    z95, vz, nn, ov, zmin = run("pour", steps=1500)
+    z95, vz, nn, ov, zmin, deepest = run("pour", steps=1500)
     assert vz < 0.05, "poured bed still moving"
     assert 0.9 < nn < 1.10, "grains crushed or blown apart"
     assert Z95_LO < z95 < Z95_HI, f"poured bed {z95:.2f} outside ({Z95_LO:.1f}, {Z95_HI:.1f}): jammed short / too tall"
-    assert zmin > 0.3, "grains sank through the floor"
+    assert zmin > 0.47, "grains sank into the floor"
+    assert deepest < 0.05, "grains pressed into each other or into a wall"
     assert ov < 0.05, "deep overlaps in the poured bed"

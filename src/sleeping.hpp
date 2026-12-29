@@ -8,9 +8,10 @@
 /// while grounded is put to sleep (velocity zeroed, integration skipped). A manifold whose BOTH
 /// endpoints are asleep (a static wall counts as asleep) is excluded from the colouring, the
 /// sweeps and the multilevel hierarchy — so a fully-settled bed collapses to the broad/narrow-phase
-/// floor. A sleeping body is given effective inverse mass 0 for the solve, so any awake–asleep
-/// contact treats the sleeper as immovable (kinematic) — exactly the role the grounded one-sided
-/// pass fakes — which keeps the solve correct WITHOUT waking the sleeper. Waking is therefore a
+/// floor. A sleeping body is given a small effective inverse mass for the solve, so an awake–asleep
+/// contact treats the sleeper as nearly immovable — the role the grounded one-sided pass fakes —
+/// WITHOUT waking it, and it does not move while it sleeps: its both-asleep contacts are out of the
+/// solve, so nothing would answer the motion it takes there. Waking is a
 /// physics decision, not a solver-correctness one: a sleeper is woken only when actually disturbed
 /// (a fast approaching neighbour or a change in its contact set).
 ///
@@ -29,8 +30,10 @@
 
 namespace peclet::dem {
 
-/// After predictVelocity: re-freeze the currently-asleep bodies so gravity/prediction do not move
-/// them — velPred = angVelPred = 0, posPred = pos, quatPred = quat. Reads `bodies` (pos, quat).
+/// Hold the sleepers where they are: predicted state = committed state, all velocities 0. Before
+/// the solve (after predictVelocity), so that gravity does not move them; and after it, so that the
+/// push of an awake neighbour does not either. A sleeper that kept that motion crept into the wall
+/// or the sleepers behind it, whose contacts with it are not solved.
 inline void freezeAsleep(int numReal, Kokkos::View<const unsigned char*, CpMem> asleep,
                          const BodyState& bodies, const BodyPred& pred) {
   const Kokkos::View<const float* [3], CpMem> pos = bodies.pos;
@@ -39,6 +42,7 @@ inline void freezeAsleep(int numReal, Kokkos::View<const unsigned char*, CpMem> 
   const Kokkos::View<float* [4], CpMem> quatPred = pred.quatPred;
   const Kokkos::View<float* [3], CpMem> velPred = pred.velPred;
   const Kokkos::View<float* [3], CpMem> angVelPred = pred.angVelPred;
+  const Kokkos::View<float* [3], CpMem> vel = bodies.vel, angVel = bodies.angVel;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::freeze_asleep", Kokkos::RangePolicy<CpExec>(space, 0, numReal),
@@ -47,8 +51,8 @@ inline void freezeAsleep(int numReal, Kokkos::View<const unsigned char*, CpMem> 
           return;
         for (int c = 0; c < 3; ++c) {
           posPred(i, c) = pos(i, c);
-          velPred(i, c) = 0.0f;
-          angVelPred(i, c) = 0.0f;
+          vel(i, c) = velPred(i, c) = 0.0f;
+          angVel(i, c) = angVelPred(i, c) = 0.0f;
         }
         for (int c = 0; c < 4; ++c)
           quatPred(i, c) = quat(i, c);
@@ -56,8 +60,8 @@ inline void freezeAsleep(int numReal, Kokkos::View<const unsigned char*, CpMem> 
   space.fence();
 }
 
-/// Effective inverse mass for the solve: a sleeping body (real, or a periodic ghost whose real is
-/// asleep) is immovable — invMassEff = 0. Everything else keeps its real invMass. Built over the
+/// Effective inverse mass for the solve: `sleeperFrac` of its own for a sleeping body (real, or a
+/// periodic ghost whose real is asleep), the real one for everything else. Built over the
 /// full body-slot span (owned + ghosts); the driver's swap points every solve kernel at it.
 inline void buildInvMassEff(int numBodies, Kokkos::View<const unsigned char*, CpMem> asleep,
                             Kokkos::View<const int*, CpMem> realIdx,
