@@ -1023,8 +1023,9 @@ inline void haloVelocityMPackZero(const VelocityPhaseViews& vel, const VelocityP
 // 2 (velocity). The apply (§13.3 table): k <= 1 is c771e07's raw add, bit for bit; k > 1 takes
 // x = seed + (a(own) (x - seed) + sum inc) / k, and the balance
 // B_new = max(0, B + a(own) (orphan - B / k) + sum inc) (the owner row holds the share B / k).
-// Clamp hits are counted (split_stats.orphanClamps; must stay 0), and a debug build asserts the
-// pre-clamp balance is >= -1e-6 max(B, 1e-30). Then the payload (interface rows), the seeds, and
+// Clamp hits are counted (split_stats.orphanClamps; must stay 0) and, for k > 1, abort a debug
+// build. A hit is a pre-clamp balance below -1e-6 max(B, 1e-30): shares that are drawn empty add up
+// to B within round-off only (measured: -8e-8 B). Then the payload (interface rows), the seeds, and
 // under Poisson (`shares`) the owner's share B / k.
 template <class S>
 inline void haloVelocityMApply(const VelocityPhaseViews& vel, V3 seedV, V3 seedW, Vf seedO, Vi aVel,
@@ -1045,6 +1046,7 @@ inline void haloVelocityMApply(const VelocityPhaseViews& vel, V3 seedV, V3 seedW
         const int i = rows(j);
         const VelocityIncrement r = ownedInc(i);
         const int k = kVel(i);
+        const float overdrawn = -1e-6f * Kokkos::fmax(seedO(i), 1e-30f);
         float pre;
         if (k <= 1) {
           for (int d = 0; d < 3; ++d) {
@@ -1071,11 +1073,11 @@ inline void haloVelocityMApply(const VelocityPhaseViews& vel, V3 seedV, V3 seedW
           const float B = seedO(i);
           pre = B + af * (orphan(i) - B / kf) + r.orphan;
 #ifndef NDEBUG
-          if (!(pre >= -1e-6f * Kokkos::fmax(B, 1e-30f)))
+          if (!(pre >= overdrawn))
             Kokkos::abort("peclet::dem rank-level M: the orphan balance was overdrawn");
 #endif
         }
-        if (pre < 0.0f)
+        if (pre < overdrawn)
           Kokkos::atomic_add(&clamps(), 1);
         orphan(i) = Kokkos::fmax(0.0f, pre);
         orphanPeak(i) = Kokkos::fmax(orphanPeak(i), r.orphanPeak);
