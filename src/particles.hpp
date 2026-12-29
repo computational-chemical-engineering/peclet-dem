@@ -378,9 +378,9 @@ struct Particles {
   Kokkos::View<int, CpMem> pairCount, contactCount, manifoldCount, topGhost;
   Kokkos::View<float, CpMem> maxOverlap;
   // The accumulated position projection's stop residual max |d| w per iteration (WO-12), and its
-  // over-relaxation (internal; kPositionOmega by default, a test hook for the omega scan).
+  // relaxation (a test hook for the omega scan; 0: projectionOmega's choice).
   Kokkos::View<float, CpMem> posResidual;
-  float positionOmega = 1.5f;
+  float positionOmega = 0.0f;
   // Max physical approach speed among approaching manifolds in the last velocity sweep — drives the
   // colored-GS velocity loop's adaptive stop (converged once no pair approaches above the resting
   // threshold). maxOverlap plays the same role for the position loop.

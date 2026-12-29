@@ -570,7 +570,7 @@ inline void runOverlapProjection(Particles& P, int nc, const Hooks& hooks, CpExe
       posLoopDone =
           solvePositionColoredGS(P.contacts, posUnits, numPosUnits, posSched, P.invMass, P.posPred,
                                  P.quatPred, P.quat, P.invInertia, P.maxOverlap, P.posLambdaContact,
-                                 &spec, {}, P.posResidual, P.positionOmega);
+                                 &spec, {}, P.posResidual, projectionOmega(P));
     }
   }
   bool graphPos = false;
@@ -679,14 +679,14 @@ inline void solvePositionPhase(Particles& P, int nc, int nm, const Hooks& hooks,
 
   // One position iteration (async residual zero + colored overlap sweep), graph-captured on
   // the single-GPU path like the velocity loops.
-  // WO-12: the accumulated, retractable projection (§13.5) at omega = P.positionOmega; the stop
+  // WO-12: the accumulated, retractable projection (§13.5) at omega = projectionOmega(P); the stop
   // reads the position change (posResidual), maxOverlap the largest violation seen.
   auto emitPosIter = [&] {
     Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
     Kokkos::deep_copy(space, P.posResidual, 0.0f);
     solvePositionColoredGS(P.contacts, posUnits, numPosUnits, posSched, invMassPos, P.posPred,
                            P.quatPred, P.quat, invInertiaPos, P.maxOverlap, P.posLambdaContact,
-                           nullptr, posOv, P.posResidual, P.positionOmega);
+                           nullptr, posOv, P.posResidual, projectionOmega(P));
     if (posCopiesOn)
       foldCopies(space, pcs, P.posPred, {}, {}, {}, P.maxConsensus);
   };
@@ -1735,12 +1735,6 @@ inline VelocitySolveViews openVelocityCopies(Particles& P, int slotBase, bool ve
     velOv = SlotOverride{vcs.slotA, vcs.slotB, P.splitSlot, kSplitOmegaVelocity};
   }
   return VelocitySolveViews{.invMass = invMassVel, .invInertia = invInertiaVel, .ov = velOv};
-}
-
-/// Whether gravity is on (any component non-zero): it gates persistent contacts, warm-started PGS
-/// and island sleeping.
-inline bool gravityOn(const Particles& P) {
-  return P.gravity.x != 0.0f || P.gravity.y != 0.0f || P.gravity.z != 0.0f;
 }
 
 /// Wake every sleeper and restart the low-motion counters. Costs nothing when no substep has run

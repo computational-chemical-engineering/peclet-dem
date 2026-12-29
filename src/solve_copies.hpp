@@ -34,7 +34,7 @@ inline constexpr int kHubEdgeBudget = 32;
 /// scaled by kSplitOmegaVelocity before the clamp (1: no relaxation; the pre-designed lever of
 /// R-F2, legitimate there because the PGS normal multiplier is accumulated and its clamp can
 /// retract an overshoot). The overlap projection is the accumulated, retractable form since WO-12
-/// (projected SOR on each contact's net push at P.positionOmega = 1.5, solver_position.hpp); the
+/// (projected SOR on each contact's net push at projectionOmega, open_contacts.hpp); the
 /// non-accumulated POCS of §13.1 could not retract and was held at omega 1. At omega 1 each update
 /// of that old form was an exact projection in the split metric, the local fold and the rank
 /// reconciliation are exact projections onto the consensus subspaces, and cyclic projection onto

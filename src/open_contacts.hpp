@@ -13,6 +13,23 @@
 
 namespace peclet::dem {
 
+/// Whether gravity is on (any component non-zero): it gates persistent contacts, warm-started PGS
+/// and island sleeping.
+inline bool gravityOn(const Particles& P) {
+  return P.gravity.x != 0.0f || P.gravity.y != 0.0f || P.gravity.z != 0.0f;
+}
+
+/// The overlap projection's relaxation. 1.5 converges in about a third of the iterations, but cut
+/// off at the iteration limit it leaves alternating gaps and overlaps; under gravity these open
+/// loaded pairs, and hard cases (no friction, a large time step, a strong external force) fell
+/// through themselves (docs/deep_beds.md). So 1 with gravity; the answer of a converged loop is the
+/// same. P.positionOmega > 0 overrides it (test hook).
+inline float projectionOmega(const Particles& P) {
+  if (P.positionOmega > 0.0f)
+    return P.positionOmega;
+  return gravityOn(P) ? 1.0f : 1.5f;
+}
+
 /// The position change per iteration below which the overlap projection stops (0.01 % of a
 /// particle radius), hence the gap or overlap a converged projection may leave.
 inline float projectionTolerance(const Particles& P) {
