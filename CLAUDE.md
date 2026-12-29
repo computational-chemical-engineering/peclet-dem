@@ -66,7 +66,8 @@ judgement call in the moment.
   threshold). Newton's 0-for-pre-separating creates energy (+13 % in one step of a dense e = 1
   cluster); Poisson keeps Newton targets (`docs/contact_physics_followups.md` §4, user 2026-09-26).
 - **A loaded pair stays in the velocity solve although the projection opened it** (`docs/deep_beds.md`):
-  never take only the pairs predicted to overlap. 60 layers fell through themselves in 1.1.0.
+  never take only the pairs predicted to overlap. 60 layers fell through themselves in 1.1.0. Open: a
+  loaded pair whose gap adds up to the reach over several substeps still leaves, and the bed moves briefly.
 - **Sleeping is an `invMassEff` swap around the solve call**, not a per-manifold mechanism. The small
   inverse mass is a relief inside the solve only: `freezeAsleep` runs again after it, because a sleeper
   that kept the push of its awake neighbours crept into the wall and the sleepers behind it.

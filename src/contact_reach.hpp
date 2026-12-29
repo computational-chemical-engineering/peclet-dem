@@ -44,7 +44,8 @@ struct ContactReach {
   }
 
   /// c.dist is the gap at the predicted end; dist - dt (separation speed) the one at the start.
-  /// A resting pair opens by (resting speed) dt in one substep at most.
+  /// A resting pair opens by (resting speed) dt at most in ONE substep; over several substeps its
+  /// gap can add up to the tolerance, and the pair leaves (docs/deep_beds.md, limits).
   template <class Contact>
   KOKKOS_INLINE_FUNCTION bool closed(const Contact& c) const {
     if (c.dist <= 0.0f || dt <= 0.0f)

@@ -215,8 +215,9 @@ mass-split M under MPI):
   substep, within $s = v_{rest}\,\Delta t + 10^{-4} R$; $v_{rest}$ is twice the speed that the forces on
   its bodies give in one substep, at least $2 g\,\Delta t$ (`src/contact_reach.hpp`). A pair not predicted
   to overlap is held if it carries an impulse and may close its gap if not (`src/open_contacts.hpp`).
-  Without this the overlap projection opens loaded pairs, and deep beds fall through themselves:
-  law, measurements and limits in `docs/deep_beds.md`.
+  Without this the overlap projection opens loaded pairs, and deep beds fall through themselves. A loaded
+  pair can still leave when its gap adds up to $s$ over several substeps; the bed then moves for a moment.
+  Law, measurements and limits: `docs/deep_beds.md`.
 - **Warm start.** Each manifold's converged push impulse from the previous substep is gathered by
   pair key and applied up front, re-establishing a static force network in roughly one sweep.
 - **Restitution target (Moreau).** Each closed contact's separation-velocity target is
@@ -233,9 +234,9 @@ mass-split M under MPI):
   event-level: a per-pair compression budget is banked and released as a
   budget-capped separation-velocity target during unloading
   (`updateRestitutionBank`), with an orphan-transfer pass settling dead pairs' remaining
-  budget onto their endpoint bodies. Only a pair predicted to overlap releases. In a dense, nearly
-  elastic, moving packing the mode can create energy without bound, and a step under gravity with
-  $e > 0.8$ warns (`docs/deep_beds.md`). Read the instruments with
+  budget onto their endpoint bodies. Only a pair predicted to overlap releases. In a dense, moving
+  packing the mode can create energy, at high restitution without bound, and a step under gravity
+  with $e > 0$ warns (`docs/deep_beds.md`). Read the instruments with
   `sim.diagnostics.rest_bank_stats()` / `rest_orphan_stats()`.
 - **Resting threshold.** Below roughly the speed one substep of free fall gains
   ($2\,\Delta t\,|g|$) a contact is treated as RESTING and bounces with $e = 0$ — the dense-pile
