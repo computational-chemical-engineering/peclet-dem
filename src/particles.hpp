@@ -417,6 +417,7 @@ struct Particles {
   // --- sizes & params (host) ---
   int capacity = 0, numReal = 0, numParticles = 0;
   int maxPairs = 0, maxContacts = 0, numPlanes = 0, numWalls = 0;
+  int numAnalyticWalls = 0;  // those of the numWalls that add_analytic_wall made
   // LARGEST surface-shell size across the registered shapes, mirrored from Simulation so the
   // free-function contact-buffer growth (growContactBuffers) can size itself without reading the
   // device shape descriptors back to the host every step.

@@ -490,8 +490,11 @@ remaining `getenv` in `src/` is `PECLET_DEM_HERTZ_PROFILE`, a timing print.
 with restitution-matched damping ($\beta_d = \ln e/\sqrt{\ln^2 e + \pi^2}$) plus a **no-slip Mindlin
 tangential spring with history**, Coulomb-clamped — the LIGGGHTS
 `gran model hertz tangential history` formulas, i.e. the Dosta et al. (2024) benchmark model.
-Spheres only, non-periodic domains, SDF walls (no planes). Set the material with
-`set_hertz_material(mat, youngs, poisson)`.
+Spheres and shapes with a point shell, non-periodic domains, grid-SDF walls. Set the material with
+`set_hertz_material(mat, youngs, poisson)`. What the solver does not have it refuses: planes, walls
+made with `add_analytic_wall`, external forces and torques, the thermostat, growth. The settings that
+only steer the impulse solve (iterations, stabilization, sleeping, restitution model, tangential
+restitution, coloring, `set_verlet_skin`) do nothing here.
 
 The driver owns the engine-generic machinery — a cached **Verlet pair list** whose slots carry the
 per-pair shear history $\boldsymbol\xi$ (rebuilt when any particle moved skin/2, history carried

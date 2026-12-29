@@ -207,6 +207,10 @@ struct HertzMindlinLaw {
       throw std::runtime_error("step_hertz: periodic domains not supported");
     if (P.numPlanes > 0)
       throw std::runtime_error("step_hertz: analytic planes not supported (use an SDF wall)");
+    if (P.numAnalyticWalls > 0)
+      throw std::runtime_error(
+          "step_hertz: walls made with add_analytic_wall are not supported, grains would fall "
+          "through; give the same wall as a grid, with add_sdf_wall or build_wall_sdf(...).add_to");
     if (P.numWalls > Particles::kHertzMaxWalls)
       throw std::runtime_error("step_hertz: too many SDF walls");
   }
@@ -256,6 +260,20 @@ inline float minOwnedRadius(const Particles& P) {
   return m;
 }
 
+/// The impulse steps have a thermostat and growing particles, the force-based steps do not: refuse
+/// instead of running without them.
+inline void refuseImpulseOnlySettings(const Particles& P) {
+  if (P.thermostatTau > 0.0f)
+    throw std::runtime_error(
+        "step_hertz: the thermostat is not part of this solver; switch it off with "
+        "set_thermostat(0, 0)");
+  const bool grows = P.growthRate < 0.0f || (P.growthRate > 0.0f && P.growthFactor < 1.0f);
+  if (P.growthFactor != -1.0f && grows)
+    throw std::runtime_error(
+        "step_hertz: particles do not grow in this solver; let them grow in step, or stop the "
+        "growth with set_growth_params(0)");
+}
+
 /// Once in 16 steps, counted across calls: whether some particle has moved so far (`limit2` on
 /// |dx|^2) that the pair list must be renewed. The count goes on where the last call ended, so n
 /// calls of one step do what one call of n steps does.
@@ -284,6 +302,7 @@ template <class Law, class Hooks>
 inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, const Law& law,
                          const Hooks& hooks) {
   law.validate(P);
+  refuseImpulseOnlySettings(P);
   wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);
@@ -296,8 +315,15 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
   const F3 g = P.gravity;
   // Cache-validity must be a COLLECTIVE decision too: after a migration every rank invalidates,
   // but a single desynchronised flag would desynchronise the gather below.
+  // So must the refusal of loads, which may act on the bodies of one rank only.
+  const bool loaded = outsideChanges(P) & kLoaded;
   const bool stale = P.hertzNumPairs < 0 || P.hertzRebuildDue || skin > P.hertzListSkin;
-  bool rebuild = hooks.allMax(stale ? 1.0f : 0.0f) > 0.0f;
+  const float vote = hooks.allMax(loaded ? 2.0f : stale ? 1.0f : 0.0f);
+  if (vote > 1.0f)
+    throw std::runtime_error(
+        "step_hertz: external forces and torques are not applied by this solver; use step, or "
+        "clear_external_forces and clear_external_torques");
+  bool rebuild = vote > 0.0f;
   const bool hasShapes = anyShellShape(P);
   static const bool profile = std::getenv("PECLET_DEM_HERTZ_PROFILE") != nullptr;
   double tPair = 0, tWall = 0, tInt = 0, tRebuild = 0, tCheck = 0;

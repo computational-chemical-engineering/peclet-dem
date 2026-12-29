@@ -108,5 +108,26 @@ def test_new_masses_reach_the_neighbour_ranks():
     assert np.all(scale > 1.0e-2) and np.all(np.abs(total) < 1.0e-5 * scale)
 
 
+@skip_unless_mpi
+def test_a_force_on_one_rank_is_refused_on_all():
+    """A rank that raises alone leaves the others waiting for it."""
+    comm = MPI.COMM_WORLD
+    s = _scene(comm, np.array([[4.0 + 2.0 * a, 4.0 + 2.0 * b, 4.0]
+                               for a in (-1, 1) for b in (-1, 1)]), walls=False)
+    force = np.zeros((s.num_particles, 3), np.float32)
+    if comm.rank == comm.size - 1:
+        force[:1, 0] = 1.0
+    s.set_external_forces(force)
+    message = ""
+    try:
+        s.step_hertz_mpi(1)
+    except RuntimeError as exc:
+        message = str(exc)
+    assert comm.allgather("external forces" in message) == [True] * comm.size
+    s.clear_external_forces()
+    s.step_hertz_mpi(1)
+
+
 if __name__ == "__main__":
-    script_main(test_short_calls_are_one_long_call, test_new_masses_reach_the_neighbour_ranks)
+    script_main(test_short_calls_are_one_long_call, test_new_masses_reach_the_neighbour_ranks,
+                test_a_force_on_one_rank_is_refused_on_all)

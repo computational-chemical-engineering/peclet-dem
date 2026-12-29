@@ -158,6 +158,7 @@ class Simulation : public ShapeRegistry {
       if (wh.shapeRoot >= 0)
         wh.nodes = P_.wallNodes.data();
     P_.numWalls = static_cast<int>(wallsHost_.size());
+    ++P_.numAnalyticWalls;
     uploadWalls();
     ensureContactCapacity();
     return idx;

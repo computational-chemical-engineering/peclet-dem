@@ -732,7 +732,8 @@ NB_MODULE(_dem, m) {
       .def("step_hertz", &Simulation::stepHertz, nb::arg("substeps") = 1,
            nb::arg("skin_frac") = 0.3f,
            "Advance `substeps` explicit soft-sphere Hertz-Mindlin steps of the time step set by "
-           "set_dt (spheres, SDF walls, non-periodic): viscoelastic Hertz normal force + Mindlin "
+           "set_dt (SDF walls, non-periodic; planes, analytic walls, external forces and torques, "
+           "thermostat and growth raise RuntimeError): viscoelastic Hertz normal force + Mindlin "
            "shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, "
            "stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a "
            "fraction of the radius. The list is kept between calls: n calls of one step do what "
