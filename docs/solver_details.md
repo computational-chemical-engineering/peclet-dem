@@ -495,7 +495,8 @@ Spheres only, non-periodic domains, SDF walls (no planes). Set the material with
 
 The driver owns the engine-generic machinery — a cached **Verlet pair list** whose slots carry the
 per-pair shear history $\boldsymbol\xi$ (rebuilt when any particle moved skin/2, history carried
-across a rebuild by pair key), the wall candidate list, symplectic-Euler integration, displacement
+across a rebuild by pair key; the displacement is tested every 16 steps, counted across calls, so n
+calls of one step give what one call of n steps gives), the wall candidate list, symplectic-Euler integration, displacement
 tracking and profiling — while the force law is a **policy**: `HertzMindlinLaw` is the first, and
 other explicit laws (linear spring-dashpot, cohesive/JKR, bonded) slot in beside it reusing the same
 driver, halo choreography and tests. History keys are global ids, so they survive halo rebuilds and

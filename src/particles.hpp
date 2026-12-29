@@ -256,6 +256,9 @@ struct Particles {
   Kokkos::View<float*, CpMem> hertzE, hertzNu;  // per-material Young / Poisson
   int hertzNumPairs = -1;                       // -1: no valid cached list
   int hertzPrevCount = 0;
+  float hertzListSkin = 0.0f;    // the skin the cached list was built with
+  int hertzUncheckedSteps = 0;   // steps since the last displacement test (hertzListOutrun)
+  bool hertzRebuildDue = false;  // renew the list before the next step; its springs carry over
   static constexpr int kHertzMaxWalls = 4;
   // Stabilization mode of the staged velocity solve (Phase B; see sim.hpp): 0 = off (pure
   // symmetric PGS), 1 = one-sided grounded pass (default), 2 = multilevel (level-ordered

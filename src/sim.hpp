@@ -438,7 +438,7 @@ class Simulation : public ShapeRegistry {
   /// setPairMaterial. Ids default to 0; without any setPairMaterial call the global material
   /// applies everywhere.
   void setMaterialIds(const std::vector<int>& ids) {
-    P_.wakeRequested = assignBodies(P_.materialId, ids) || P_.wakeRequested;
+    bodiesChanged(assignBodies(P_.materialId, ids));
   }
   /// Set the symmetric pair material (restitution, friction) for material ids (a, b). The first
   /// call allocates the pair table, initialised from the current global material for every pair.
@@ -753,9 +753,7 @@ class Simulation : public ShapeRegistry {
     Kokkos::deep_copy(P_.invInertia, h);
     P_.wakeRequested = true;
   }
-  void setInvMass(const std::vector<float>& im) {
-    P_.wakeRequested = assignBodies(P_.invMass, im) || P_.wakeRequested;
-  }
+  void setInvMass(const std::vector<float>& im) { bodiesChanged(assignBodies(P_.invMass, im)); }
   std::vector<float> getAngularVelocities() const {
     return peclet::core::toVector(
         Kokkos::subview(P_.angVel, Kokkos::make_pair(0, P_.numReal), Kokkos::ALL));
@@ -1152,8 +1150,7 @@ class Simulation : public ShapeRegistry {
   void radiiChanged() {
     P_.wakeRequested = true;
     P_.impNumPairs = -1;
-    hertzCommitHistory(P_);
-    P_.hertzNumPairs = -1;
+    P_.hertzRebuildDue = true;
   }
   /// Every domain setter ends here: a sleeper may rest on the periodic image of a grain, so a new
   /// box or new periodicity wakes the bed.

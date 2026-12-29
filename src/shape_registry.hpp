@@ -163,7 +163,7 @@ class ShapeRegistry {
     }
     Kokkos::deep_copy(P_.shapeId, sid);
     Kokkos::deep_copy(P_.invInertia, ii);
-    P_.wakeRequested = true;
+    bodiesChanged(true);
   }
 
   /// Append a grid-SDF shape (the general non-spherical particle) to the mixture and return its
@@ -388,13 +388,22 @@ class ShapeRegistry {
                                "from the field");
     return points;
   }
+  /// New masses, materials or shapes, if `changed`: the sleepers wake, and the neighbor ranks of
+  /// step_hertz_mpi get them, which they do when the pair list is renewed.
+  void bodiesChanged(bool changed) {
+    P_.wakeRequested = P_.wakeRequested || changed;
+    P_.hertzRebuildDue = P_.hertzRebuildDue || changed;
+  }
   // Size the contact/manifold buffers so no contact is dropped: a shell point sits inside at most
   // one neighbour (body-body ~ capacity*shellPoints) plus one per wall it touches
   // (capacity*shellPoints per wall). Boundary/wall contacts are appended AFTER body-body ones, so
   // an undersized buffer silently drops them and grains tunnel through walls. Floored at the
   // analytic default; grows only.
   void ensureContactCapacity() {
-    P_.wakeRequested = true;  // a shape or a wall was added: sleepers may touch something new
+    // A shape or a wall was added: sleepers may touch something new, and the list of step_hertz
+    // knows neither the wall nor a larger reach.
+    P_.wakeRequested = true;
+    P_.hertzRebuildDue = true;
     P_.shellPoints = shellPoints_;
     growContactBuffers(P_, P_.capacity);
   }

@@ -98,6 +98,7 @@ inline void hertzRebuildPairs(Particles& P, float skin) {
         });
   }
   P.hertzNumPairs = np;
+  P.hertzListSkin = skin;
   {  // lagged patch-stiffness store: reset at rebuild (one mis-damped step, harmless)
     auto sn = Kokkos::subview(P.hertzSnPair, Kokkos::pair<int, int>(0, np));
     Kokkos::deep_copy(space, sn, 0.0f);
@@ -255,6 +256,28 @@ inline float minOwnedRadius(const Particles& P) {
   return m;
 }
 
+/// Once in 16 steps, counted across calls: whether some particle has moved so far (`limit2` on
+/// |dx|^2) that the pair list must be renewed. The count goes on where the last call ended, so n
+/// calls of one step do what one call of n steps does.
+template <class Hooks>
+inline bool hertzListOutrun(Particles& P, float limit2, const Hooks& hooks) {
+  if (++P.hertzUncheckedSteps < 16)
+    return false;
+  P.hertzUncheckedSteps = 0;
+  return hooks.allMax(hertzMaxDisp2(P.numReal, P.pos, P.hertzRefPos)) > limit2;
+}
+
+/// Whether some registered shape has a point shell: pairs then go through the per-point Hertz
+/// kernel and orientations are integrated.
+inline bool anyShellShape(const Particles& P) {
+  auto hs = Kokkos::create_mirror_view(P.shapes);
+  Kokkos::deep_copy(hs, P.shapes);
+  for (size_t si = 0; si < hs.extent(0); ++si)
+    if (hs(si).numPoints > 0)
+      return true;
+  return false;
+}
+
 /// `nsteps` explicit force-based DEM steps of size `dt` with force law `Law` (see file comment).
 /// The force/torque accumulators reuse the impulse engine's deltaVel/deltaAngVel scratch.
 template <class Law, class Hooks>
@@ -273,17 +296,9 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
   const F3 g = P.gravity;
   // Cache-validity must be a COLLECTIVE decision too: after a migration every rank invalidates,
   // but a single desynchronised flag would desynchronise the gather below.
-  bool rebuild = hooks.allMax(P.hertzNumPairs < 0 ? 1.0f : 0.0f) > 0.0f;
-  // Non-spherical dispatch: any shape with a point shell routes pairs through the per-point
-  // Hertz kernel and enables orientation integration.
-  bool hasShapes = false;
-  {
-    auto hs = Kokkos::create_mirror_view(P.shapes);
-    Kokkos::deep_copy(hs, P.shapes);
-    for (size_t si = 0; si < hs.extent(0); ++si)
-      if (hs(si).numPoints > 0)
-        hasShapes = true;
-  }
+  const bool stale = P.hertzNumPairs < 0 || P.hertzRebuildDue || skin > P.hertzListSkin;
+  bool rebuild = hooks.allMax(stale ? 1.0f : 0.0f) > 0.0f;
+  const bool hasShapes = anyShellShape(P);
   static const bool profile = std::getenv("PECLET_DEM_HERTZ_PROFILE") != nullptr;
   double tPair = 0, tWall = 0, tInt = 0, tRebuild = 0, tCheck = 0;
   int nRebuilds = 0;
@@ -298,6 +313,7 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
       hooks.gatherGhosts(P);
       law.rebuild(P, skin);
       rebuild = false;
+      P.hertzUncheckedSteps = 0;
       ++nRebuilds;
       if (profile) {
         tRebuild += timer.seconds();
@@ -323,15 +339,13 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
       tInt += timer.seconds();
       timer.reset();
     }
-    if ((k & 15) == 15 || k == nsteps - 1) {
-      if (hooks.allMax(hertzMaxDisp2(P.numReal, P.pos, P.hertzRefPos)) > rebuildAt)
-        rebuild = true;
-      if (profile) {
-        tCheck += timer.seconds();
-        timer.reset();
-      }
+    rebuild = hertzListOutrun(P, rebuildAt, hooks);
+    if (profile) {
+      tCheck += timer.seconds();
+      timer.reset();
     }
   }
+  P.hertzRebuildDue = rebuild;  // found in the last step: for the next call
   if (profile)
     std::printf(
         "[hertz profile] steps=%d pairs=%d wallcand=%d rebuilds=%d | pair %.3fs wall %.3fs "

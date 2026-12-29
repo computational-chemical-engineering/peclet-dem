@@ -735,8 +735,9 @@ NB_MODULE(_dem, m) {
            "set_dt (spheres, SDF walls, non-periodic): viscoelastic Hertz normal force + Mindlin "
            "shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, "
            "stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a "
-           "fraction of the radius. One rank only: after init_mpi on more than one rank it raises "
-           "RuntimeError; use step_hertz_mpi.")
+           "fraction of the radius. The list is kept between calls: n calls of one step do what "
+           "one call of n steps does. One rank only: after init_mpi on more than one rank it "
+           "raises RuntimeError; use step_hertz_mpi.")
       // ---- read-out -------------------------------------------------------------------------
       .def_prop_ro("num_particles", &Simulation::numParticles, "The number of particles.")
       .def_prop_ro(
