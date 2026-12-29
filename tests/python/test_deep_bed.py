@@ -1,4 +1,4 @@
-"""Deep beds stay up and come to rest (docs/deep_beds.md).
+"""Deep beds stay up and stop flowing (docs/deep_beds.md).
 
 The velocity solve must keep every loaded contact, also one that the overlap projection left with
 a tiny gap. When it loses them, the bed sinks through itself: 60 layers went from 40 to 32
@@ -60,24 +60,30 @@ def _bed(
     return s
 
 
+def _mean_speed(s):
+    return np.linalg.norm(np.asarray(s.get_velocities()), axis=1).mean()
+
+
 def _run(s, time, dt=DT):
-    """Deepest overlap, mean speed and height after `time`. The speed is the median of the last
-    three time units: in a bed at rest a few grains move now and then (up to 0.13 for a moment)."""
-    s.step(round((time - 2.0) / dt))
-    speeds = []
-    for _ in range(3):
-        speeds.append(np.linalg.norm(np.asarray(s.get_velocities()), axis=1).mean())
-        if len(speeds) < 3:
-            s.step(round(1.0 / dt))
+    """Deepest overlap, mean speed and height after `time`. The speed is the average over 41 moments
+    of the last two time units: a bed at rest still moves for a moment now and then (docs/deep_beds.md),
+    so one moment, or the median of a few, is chance. Seen with this average: at most 0.071 in 240
+    runs on the host and 0.050 in 39 on a GPU; at least 0.47 in 30 runs that lose contacts."""
+    window = round(2.0 / dt)
+    s.step(round(time / dt) - window)
+    speeds = [_mean_speed(s)]
+    for steps in np.diff(np.linspace(0, window, 41).round().astype(int)):
+        s.step(int(steps))
+        speeds.append(_mean_speed(s))
     height = np.quantile(np.asarray(s.get_positions())[:, 2], 0.95)
-    return s.compute_overlaps(), np.median(speeds), height
+    return s.compute_overlaps(), np.mean(speeds), height
 
 
 @pytest.mark.parametrize("stabilization", ["onesided", "multilevel"])
 def test_sixty_layers_stay_up_and_rest(stabilization):
     overlap, speed, height = _run(_bed(60, stabilization=stabilization), 8.0)
     assert overlap < 0.01  # diameters; 0.9 when the contacts are lost
-    assert speed < G * DT  # one step of free fall; at most 0.04 here, 1.6 then
+    assert speed < G * DT  # one step of free fall
     # step_hertz: 36.8, here 37.0 to 37.6, 32 when the contacts are lost
     assert 36.0 < height < 38.0
 
@@ -87,7 +93,7 @@ def test_the_rest_state_does_not_depend_on_the_time_step(dt):
     """The reach of a resting contact follows the time step (2 g dt^2)."""
     overlap, speed, height = _run(_bed(40, dt=dt), 5.0, dt)
     assert overlap < 0.02
-    assert speed < G * DT  # at most 0.06 here, 1 to 3.5 when contacts are lost
+    assert speed < G * DT
     assert 24.0 < height < 25.5  # step_hertz 24.7, here 24.8 to 25.2
 
 

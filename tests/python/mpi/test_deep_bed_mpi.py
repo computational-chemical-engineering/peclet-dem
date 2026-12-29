@@ -1,4 +1,4 @@
-"""A deep bed under the distributed step stays up and comes to rest at every number of ranks
+"""A deep bed under the distributed step stays up and stops flowing at every number of ranks
 (docs/deep_beds.md; the single-rank cases are in tests/python/test_deep_bed.py).
 
 A cross-rank contact is solved by one rank; both must agree on which contacts are closed. The
