@@ -233,7 +233,7 @@ class Simulation:
 
     def set_restitution_model(self, model: str) -> None:
         """
-        Restitution model of the PGS velocity solve: 'newton' (default; per-substep restitution with Moreau's target, -e x the pre-solve normal velocity on every closed contact above the resting threshold, which cannot create kinetic energy for a uniform e) or 'poisson' (event-level: each pair banks its kinetic compression impulse and releases e x the bank as a budget-capped separation-velocity target during unloading -- restores the multi-substep-impact rebound per-substep restitution cannot return; it keeps Newton's per-substep targets, -e x the approach on approaching contacts only).
+        Restitution model of the PGS velocity solve: 'newton' (default; per-substep restitution with Moreau's target, -e x the pre-solve normal velocity on every closed contact above the resting threshold, which cannot create kinetic energy for a uniform e) or 'poisson' (event-level: each pair banks its kinetic compression impulse and releases e x the bank as a budget-capped separation-velocity target during unloading -- restores the multi-substep-impact rebound per-substep restitution cannot return; it keeps Newton's per-substep targets, -e x the approach on approaching contacts only). 'poisson' is for impacts on beds: in a dense, nearly elastic, moving packing it can create kinetic energy without bound (measured: e = 1 at packing fraction 0.5, e = 0.9 at 0.58); a step under gravity with a restitution above 0.8 says so once in a UserWarning.
         """
 
     @property
@@ -251,7 +251,7 @@ class Simulation:
 
     def set_dt(self, dt: float) -> None:
         """
-        Set the time step (> 0, time units) every stepper uses: step, step_hertz, step_mpi, step_hertz_mpi. There is no default -- a step before set_dt raises.
+        Set the time step (> 0, time units) every stepper uses: step, step_hertz, step_mpi, step_hertz_mpi. There is no default -- a step before set_dt raises. Under gravity the impulse engine needs dt < 0.07 sqrt(d / a), with d the smallest particle diameter and a the largest |gravity| + |external force| / mass, and dt < 0.15 d / v, with v the largest impact speed. Above the first bound loaded grains keep visible gaps, above the second one they sink into each other in a collapse, for good if dt is much larger.
         """
 
     @property
@@ -313,7 +313,7 @@ class Simulation:
 
     def set_external_forces(self, forces: Annotated[NDArray[numpy.float32], dict(order='C')]) -> None:
         """
-        Set the per-particle external FORCE (e.g. fluid drag; force units, mass x length/time^2) from an (N, 3) array. Applied each step as dv = F*invMass*dt; persists until re-set or cleared. While any particle carries a non-zero force there is no sleeping, and particles asleep wake in the step in which it starts.
+        Set the per-particle external FORCE (e.g. fluid drag; force units, mass x length/time^2) from an (N, 3) array. Applied each step as dv = F*invMass*dt; persists until re-set or cleared. A force that carries a bed needs gravity on (its constant part belongs in set_gravity): without gravity no contact force is kept from step to step and a deep bed is crushed. While any particle carries a non-zero force there is no sleeping, and particles asleep wake in the step in which it starts.
         """
 
     def clear_external_forces(self) -> None:
@@ -479,7 +479,7 @@ class Simulation:
 
     def set_sleeping(self, enabled: bool, threshold_scale: float = 2.0, consecutive: int = 64, wake_scale: float = 40.0, wake_on_lost_contact: bool = False, immovable_frac: float = 0.009999999776482582) -> None:
         """
-        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity; while any particle carries an external force or torque nothing sleeps and particles asleep wake, so a bed under a gas stays awake for as long as any drag is not exactly zero. They also wake when the state of a particle, its size or what they rest on is changed from outside (gravity, the domain, a wall, friction, ...); while a wall has a surface velocity, or is moved in every step, the bed stays awake. A neighbour slower than wake_scale x the floor (80 dt |g| by default) does not wake a sleeper, which then acts as 1/immovable_frac times heavier; a faster one wakes only the particle it meets, so a hit does not travel through a row of touching sleepers, whatever wake_scale is. Use set_sleeping(False) where slow pushes, or pushes through a pile, matter. The distributed step (step_mpi) has no sleeping, on any number of ranks: nothing falls asleep there, and the first step_mpi of a simulation with gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) silences it).
+        Island sleeping (single-GPU statics, default ON): freeze grounded bodies whose motion stays below threshold_scale x the resting floor for `consecutive` substeps; wake only above wake_scale x that floor (hysteresis vs residual jitter). wake_on_lost_contact additionally wakes a sleeper whose support disappeared; immovable_frac is a sleeper's effective inverse-mass fraction in the solve (0 = exactly immovable). Requires gravity; while any particle carries an external force or torque nothing sleeps and particles asleep wake, so a bed under a gas stays awake for as long as any drag is not exactly zero. They also wake when the state of a particle, its size or what they rest on is changed from outside (gravity, the domain, a wall, friction, ...); while a wall has a surface velocity, or is moved in every step, the bed stays awake. A neighbour slower than wake_scale x the floor (80 dt |g| by default) does not wake a sleeper, which then does not move, however heavy the neighbour; a faster one wakes only the particle it meets, so a hit does not travel through a row of touching sleepers, whatever wake_scale is. Use set_sleeping(False) where slow pushes, or pushes through a pile, matter. The distributed step (step_mpi) has no sleeping, on any number of ranks: nothing falls asleep there, and the first step_mpi of a simulation with gravity and sleeping on says so in a UserWarning on rank 0 (set_sleeping(False) silences it).
         """
 
     @property

@@ -211,6 +211,12 @@ mass-split M under MPI):
   restitution stays reserved for newly formed contacts. Pair keys are built from `realIndices`
   single-rank and from **global ids** under MPI, so the ledger survives halo rebuilds and ownership
   migration.
+- **Closed pairs.** The solve takes a pair that touches at the start *or* at the predicted end of the
+  substep, within $s = v_{rest}\,\Delta t + 10^{-4} R$; $v_{rest}$ is twice the speed that the forces on
+  its bodies give in one substep, at least $2 g\,\Delta t$ (`src/contact_reach.hpp`). A pair not predicted
+  to overlap is held if it carries an impulse and may close its gap if not (`src/open_contacts.hpp`).
+  Without this the overlap projection opens loaded pairs, and deep beds fall through themselves:
+  law, measurements and limits in `docs/deep_beds.md`.
 - **Warm start.** Each manifold's converged push impulse from the previous substep is gathered by
   pair key and applied up front, re-establishing a static force network in roughly one sweep.
 - **Restitution target (Moreau).** Each closed contact's separation-velocity target is
@@ -227,7 +233,9 @@ mass-split M under MPI):
   event-level: a per-pair compression budget is banked and released as a
   budget-capped separation-velocity target during unloading
   (`updateRestitutionBank`), with an orphan-transfer pass settling dead pairs' remaining
-  budget onto their endpoint bodies. Read the instruments with
+  budget onto their endpoint bodies. Only a pair predicted to overlap releases. In a dense, nearly
+  elastic, moving packing the mode can create energy without bound, and a step under gravity with
+  $e > 0.8$ warns (`docs/deep_beds.md`). Read the instruments with
   `sim.diagnostics.rest_bank_stats()` / `rest_orphan_stats()`.
 - **Resting threshold.** Below roughly the speed one substep of free fall gains
   ($2\,\Delta t\,|g|$) a contact is treated as RESTING and bounces with $e = 0$ — the dense-pile
@@ -387,14 +395,16 @@ its net position push $\Lambda \ge 0$ (`posLambdaContact`, zeroed per substep) a
 projects it, $\Lambda' = \max(0,\ \Lambda - \omega_{pos} C / \tilde w)$, applying the change
 $d = \Lambda' - \Lambda$ — which may be negative, so an overshoot is pulled back. This is projected
 SOR on the accumulated multiplier (the velocity phase's PGS form, in positions): over-relaxation is
-legitimate, $\omega_{pos} = 1.5$ on every contact (np 1 included), and the fixed point is the unique
+legitimate, $\omega_{pos} = 1.5$ on every contact (np 1 included) without gravity and 1 with it
+(cut off at the iteration limit, 1.5 leaves alternating gaps and overlaps that open loaded pairs,
+`docs/deep_beds.md`; the converged answer is the same), and the fixed point is the unique
 least-displacement solution, so the converged positions agree across rank counts (measured:
 $\max |x_{np N} - x_{np 1}| \le 4.7\times 10^{-5} R$ at np 2/4/8, gated at $10^{-4} R$; the
 non-accumulated POCS it replaced differed by $10^{-2} R$). The stop is the position change
 $\max |d|\,\tilde w$ below $10^{-4} R$ — the true relative position change of the pair —
 (retractions included); `max_overlap` stays the largest
-violation seen. Dense clusters converge in 2.9× fewer iterations than the old $\omega = 1$
-projection (34 vs 97). The superseded form — applied only while $C < 0$, never retracted, hence
+violation seen. At $\omega = 1.5$ dense clusters converge in 2.9× fewer iterations than
+the old $\omega = 1$ projection (34 vs 97). The superseded form — applied only while $C < 0$, never retracted, hence
 never over-relaxed ($\omega = 1.5$ on it left a permanent gap of $(\omega_{eff}-1)|C|$, §13.1) —
 survives only as the kernel unit test's reference. The velocity phase's PGS
 normal keeps its over-relaxation hook (its multiplier is accumulated and clamped, so an overshoot

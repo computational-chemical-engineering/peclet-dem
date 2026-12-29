@@ -381,7 +381,12 @@ NB_MODULE(_dem, m) {
           },
           nb::arg("dt"),
           "Set the time step (> 0, time units) every stepper uses: step, step_hertz, step_mpi, "
-          "step_hertz_mpi. There is no default -- a step before set_dt raises.")
+          "step_hertz_mpi. There is no default -- a step before set_dt raises. Under gravity the "
+          "impulse engine needs dt < 0.07 sqrt(d / a), with d the smallest particle diameter and a "
+          "the largest |gravity| + |external force| / mass, and dt < 0.15 d / v, with v the "
+          "largest "
+          "impact speed. Above the first bound loaded grains keep visible gaps, above the second "
+          "one they sink into each other in a collapse, for good if dt is much larger.")
       .def_prop_ro("dt", &Simulation::dt, "The time step set by set_dt, in time units.")
       .def(
           "set_material_params",
@@ -569,7 +574,10 @@ NB_MODULE(_dem, m) {
           nb::arg("forces"),
           "Set the per-particle external FORCE (e.g. fluid drag; force units, mass x "
           "length/time^2) from an (N, 3) array. Applied "
-          "each step as dv = F*invMass*dt; persists until re-set or cleared. While any particle "
+          "each step as dv = F*invMass*dt; persists until re-set or cleared. A force that carries "
+          "a "
+          "bed needs gravity on (its constant part belongs in set_gravity): without gravity no "
+          "contact force is kept from step to step and a deep bed is crushed. While any particle "
           "carries a non-zero force there is no sleeping, and particles asleep wake in the step "
           "in which it starts.")
       .def("clear_external_forces", &Simulation::clearExternalForces,
