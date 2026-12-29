@@ -130,7 +130,8 @@
 //   hub_ml            the dense shell 3.0 (rs/R)^2 (§12 S10; N = 181), the leaves with dir.z < 0
 //                     approaching the hub at 0.3 (1 + 0.1 N(0,1)), free
 //                     fall, frictionless, stabilization multilevel, velocity iterations 1, 10
-//                     steps: dP <= 5e-6, dX, dXpos <= 3e-5, dLvel <= 1e-6 (rigid aggregates,
+//                     steps: dP <= 5e-6, dX, dXpos <= 3e-5, and dLvel <= 1e-7 in a second run
+//                     without the common drift, hub_ml_still (rigid aggregates,
 //                     docs/contact_physics_followups.md §2), and the positive controls (velocity
 //                     hub copies > 0 at np = 1, >= 1 multilevel level, split_stats.mlHubAggregated
 //                     >= 1, each in at least one step; required at np 1 and 2 only, §12 S18)
@@ -282,8 +283,12 @@ static Tol tolOf(const std::string& mode) {
     return {1e-6, -1, 3e-5, -1, 1e-6};
   if (mode == "hub_static")
     return {0.0, -1, 3e-5, -1, -1};
+  // dLvel is gated without the drift: the round-off of a device run grows with the drift speed (up
+  // to 1.5e-6 in 20 GPU runs, 3.9e-8 in 40 without it; the seeded faults stay above 2e-3 there).
   if (mode == "hub_ml")
-    return {5e-6, 3e-5, 3e-5, -1, 1e-6};
+    return {5e-6, 3e-5, 3e-5, -1, -1};
+  if (mode == "hub_ml_still")
+    return {-1, -1, -1, -1, 1e-7};
   return {-1, -1, -1, -1, -1};
 }
 static bool within(double v, double tol) {
@@ -460,15 +465,16 @@ static std::vector<Body> makeHub(float hubScale) {
 //               delta = rs - (r_h + R) = 0.04 R.
 //   hub_ml      the dense shell ns = 3.0 (rs/R)^2 (§12 S10), only the leaves with dir.z < 0 (about
 //               half; N = 181 bodies at scale 10), scale 1 +- 0.1 as makeHub; hub and
-//               leaves carry makeHub's drift, the leaves a radial approach speed 0.3 (1 + 0.1
-//               N(0,1)) (the leaf's own gauss draw).
+//               leaves carry makeHub's drift (none if !drifting), the leaves a radial approach
+//               speed 0.3 (1 + 0.1 N(0,1)) (the leaf's own gauss draw).
 static constexpr double kHubDelta = 0.02;  // makeHub's overlap rs - (r_h + R) = 0.04 R
-static std::vector<Body> makeHubLast(float hubScale, bool ml) {
+static std::vector<Body> makeHubLast(float hubScale, bool ml, bool drifting) {
   std::mt19937 rng(20260926u);
   std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
   std::normal_distribution<float> gauss(0.0f, 1.0f);
   const D3 c{0.3, -0.2, 0.1};
-  const float drift[3] = {0.7f, -0.4f, 0.3f};
+  const float on = drifting ? 1.0f : 0.0f;
+  const float drift[3] = {0.7f * on, -0.4f * on, 0.3f * on};
   const double rs = hubScale * RAD + RAD - kHubDelta;  // shell centre distance (makeHub's)
   // hub_ml: the DENSE shell 3.0 (rs/R)^2 (§12 S10; N = 181 at scale 10), whose leaves touch each
   // other, so the multilevel matching can aggregate the hub (makeHub's 2.5 leaves a star graph
@@ -1023,6 +1029,7 @@ struct Mode {
   bool gatePosCap = false;    // --gate-pos-cap: fail if a step's main position loop ran its cap
   float gateOverlap = -1.0f;  // --gate-overlap=<tol>: np 1, committed overlap after every step
   bool hubStatic = false, hubMl = false;  // the WO-4b hub scenes (makeHubLast)
+  bool hubDrifting = true;                // hub_ml: with makeHub's common drift
   bool shear = false;       // WO-7: v_x += kShearRate z (bodies drift out of their owners' blocks)
   bool reportOnly = false;  // the WO-0 modes: never fail today
   std::string stab;         // stabilization mode set after the gravity rule's 'off' (empty = keep)
@@ -1122,12 +1129,13 @@ static void dumpState(const ProbeSim& sim, const std::unordered_map<int, int>& s
 
 static int runCluster(const Mode& md, int rank, int size) {
   const bool hub = md.hubScale > 0.0f;
-  std::vector<Body> bodies = md.tri                       ? makeTri(md.axis)
-                             : md.ringCollide             ? makeRingCollide()
-                             : md.ring                    ? makeRingMini()
-                             : (md.hubStatic || md.hubMl) ? makeHubLast(md.hubScale, md.hubMl)
-                             : hub                        ? makeHub(md.hubScale)
-                                                          : makeCluster(6.0, md.spins, md.periodic);
+  std::vector<Body> bodies = md.tri           ? makeTri(md.axis)
+                             : md.ringCollide ? makeRingCollide()
+                             : md.ring        ? makeRingMini()
+                             : (md.hubStatic || md.hubMl)
+                                 ? makeHubLast(md.hubScale, md.hubMl, md.hubDrifting)
+                             : hub ? makeHub(md.hubScale)
+                                   : makeCluster(6.0, md.spins, md.periodic);
   if (md.relabel != 0) {  // another serial order of the same scene: permute before the gids
     std::mt19937 perm(md.relabel);
     std::shuffle(bodies.begin(), bodies.end(), perm);
@@ -1578,6 +1586,18 @@ static int runCluster(const Mode& md, int rank, int size) {
   return fail;
 }
 
+// A hub scene; hub_ml runs a second time without the drift, for the angular momentum (tolOf).
+static int runHub(const Mode& md, int rank, int size) {
+  const int fail = runCluster(md, rank, size);
+  if (!md.hubMl)
+    return fail;
+  Mode still = md;
+  still.name = "hub_ml_still";
+  still.hubDrifting = false;
+  still.dump.clear();
+  return std::max(fail, runCluster(still, rank, size));
+}
+
 // ---- FOLLOWUPS defect 2: the legacy friction pass's couple on one sliding pair (np = 1) ----
 // Unit spheres A (gid 0) and B (gid 1) on the x axis, approaching along x at vn and sliding along
 // y at vt, placed so that at the predicted positions x + v dt (where the narrow phase and the
@@ -1896,7 +1916,7 @@ int main(int argc, char** argv) {
       fail = runFrictionPair(md, rank, size);
     else if (mode == "hub" || mode == "hub_posonly" || mode == "hub_pgs" || mode == "hub_static" ||
              mode == "hub_ml")
-      fail = runCluster(md, rank, size);
+      fail = runHub(md, rank, size);
     else if (mode == "tri" || mode == "tri_pgs" || mode == "cluster_e09" || mode == "cluster_e10" ||
              mode == "cluster_poisson" || mode == "cluster_multilevel" ||
              mode == "cluster_escalate" || mode == "cluster_ordered" ||
