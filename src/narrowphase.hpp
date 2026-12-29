@@ -177,14 +177,22 @@ KOKKOS_INLINE_FUNCTION float sdfEvalShape(F3 p, const ShapeDesc& d, GridView gri
   return sdfEval(p, d.type, d.params);
 }
 
+/// The unit of length of the narrow phase's central differences for a body of size `size`: the
+/// power of four next to it, 1 for sizes in [0.5, 2). The step is 1e-4 of it: small against the
+/// spacing of a sampled field, large against the round-off of a position. A power of four, so that
+/// a change of length unit by a power of two adds no round-off, and grains near size 1 keep the
+/// step 1e-4.
+KOKKOS_INLINE_FUNCTION float differenceUnit(float size) {
+  return Kokkos::exp2(2.0f * Kokkos::floor(0.5f * (Kokkos::logb(size) + 1.0f)));
+}
+
 /// Outward gradient of a shape's SDF at canonical point `p`, NOT normalised (callers normalise,
 /// matching the previous finite-difference code).
 ///
 /// EXACT closed form for the analytic kinds (Layer 1). The old path spent SIX extra sdfEvalShape
 /// calls per shell point on a central difference with a fixed eps = 1e-4 in canonical units, which
-/// is both slower and less accurate: 1e-4 is a real length in canonical space, so a shape feature
-/// or a per-particle scale far from 1 degrades the normal. A grid SDF has no closed form and keeps
-/// the central difference.
+/// is both slower and less accurate. A grid SDF has no closed form and keeps the central
+/// difference, with a step relative to the shape's bounding radius (differenceUnit).
 KOKKOS_INLINE_FUNCTION F3 sdfGradShape(F3 p, const ShapeDesc& d, GridView grid) {
   namespace prim = peclet::core::geom::prim;
   const peclet::core::Vec3<float> q = toCoreVec(p);
@@ -211,14 +219,15 @@ KOKKOS_INLINE_FUNCTION F3 sdfGradShape(F3 p, const ShapeDesc& d, GridView grid) 
           peclet::core::geom::PoolPtr<float>{nullptr}, gt);
       return F3{gt.x, gt.y, gt.z};
     }
-    default: {  // SHAPE_GRID_SDF: sampled field, central difference (fixed-eps caveat, Layer 1)
-      const float eps = 1e-4f;
-      return F3{sdfEvalShape(F3{p.x + eps, p.y, p.z}, d, grid) -
-                    sdfEvalShape(F3{p.x - eps, p.y, p.z}, d, grid),
-                sdfEvalShape(F3{p.x, p.y + eps, p.z}, d, grid) -
-                    sdfEvalShape(F3{p.x, p.y - eps, p.z}, d, grid),
-                sdfEvalShape(F3{p.x, p.y, p.z + eps}, d, grid) -
-                    sdfEvalShape(F3{p.x, p.y, p.z - eps}, d, grid)};
+    default: {  // SHAPE_GRID_SDF: sampled field, central difference
+      const float unit = differenceUnit(d.params.x), eps = 1e-4f * unit;
+      const F3 diff{sdfEvalShape(F3{p.x + eps, p.y, p.z}, d, grid) -
+                        sdfEvalShape(F3{p.x - eps, p.y, p.z}, d, grid),
+                    sdfEvalShape(F3{p.x, p.y + eps, p.z}, d, grid) -
+                        sdfEvalShape(F3{p.x, p.y - eps, p.z}, d, grid),
+                    sdfEvalShape(F3{p.x, p.y, p.z + eps}, d, grid) -
+                        sdfEvalShape(F3{p.x, p.y, p.z - eps}, d, grid)};
+      return scale3(diff, 1.0f / unit);
     }
   }
   return F3{g.x, g.y, g.z};
@@ -435,7 +444,7 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
         const float radius = baseR * s;  // analytic sphere radius (numPts == 0)
         const int numPts = d.numPoints;
         const F4 qA = loadF4(quat, i);
-        const float eps = 1e-4f;
+        const float unit = differenceUnit(radius), eps = 1e-4f * unit;
 
         for (int wi = 0; wi < numWalls; ++wi) {
           const WallSdf w = walls(wi);
@@ -469,6 +478,7 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
                          sampleWallSdf(F3{pw.x, pw.y - eps, pw.z}, w, wallGrid),
                      sampleWallSdf(F3{pw.x, pw.y, pw.z + eps}, w, wallGrid) -
                          sampleWallSdf(F3{pw.x, pw.y, pw.z - eps}, w, wallGrid)};
+              n = scale3(n, 1.0f / unit);
             }
             const float ln = len3(n);
             n = (ln > 1e-9f) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
