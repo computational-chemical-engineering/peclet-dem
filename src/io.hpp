@@ -85,6 +85,9 @@ inline void writeLammpsDump(const std::string& filename, const LammpsDump& d) {
   std::ofstream file(filename);
   if (!file)
     throw std::runtime_error("Could not open file for writing: " + filename);
+  // Nine significant digits return every float exactly; a fixed number of decimals lost those of a
+  // length in meters.
+  file << std::setprecision(std::numeric_limits<float>::max_digits10);
   file << "ITEM: TIMESTEP\n" << d.step << "\n";
   file << "ITEM: NUMBER OF ATOMS\n" << n << "\n";
   file << "ITEM: BOX BOUNDS";
@@ -94,7 +97,6 @@ inline void writeLammpsDump(const std::string& filename, const LammpsDump& d) {
   for (int k = 0; k < 3; ++k)
     file << box.lo[k] << " " << box.hi[k] << "\n";
   file << "ITEM: ATOMS id type x y z radius vx vy vz qw qx qy qz\n";
-  file << std::fixed << std::setprecision(6);
   for (std::size_t i = 0; i < n; ++i)
     writeDumpRow(file, d, i);
 }

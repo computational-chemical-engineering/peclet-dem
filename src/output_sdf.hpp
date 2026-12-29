@@ -2,17 +2,17 @@
 /// @brief dem — portable (Kokkos) SDF-grid reconstruction: the get_sdf_grid pipeline.
 ///
 /// Kokkos port of output_sdf.cu (init_grid + splat_particles + Jacobi-Eikonal solve). For each grid
-/// voxel: (1) init to +inf (100), (2) SPLAT — every particle writes the EXACT transformed analytic
-/// SDF over its AABB band via atomic-min (and marks those cells fixed), (3) EIKONAL — a Jacobi
-/// fast-iterative-method propagates the (positive) distance into the far field, periodic-wrapped,
-/// with each axis's own voxel spacing (eikonalUpdate). A
-/// faithful copy of the CUDA kernels (same band, same bounding radius, same quadratic solve, same
-/// max(res)*4 iteration cap), over the Kokkos particle SoA + the ported analytic SDFs.
-/// Deterministic (atomic-min + Jacobi) -> matches CUDA for the same particle configuration. Runs on
-/// any Kokkos backend.
+/// voxel: (1) init to +inf (farValue), (2) SPLAT — every particle writes the EXACT transformed
+/// analytic SDF over its AABB band via atomic-min (and marks those cells fixed), (3) EIKONAL — a
+/// Jacobi fast-iterative-method propagates the (positive) distance into the far field,
+/// periodic-wrapped, with each axis's own voxel spacing (eikonalUpdate). A faithful copy of the
+/// CUDA kernels (same band, same bounding radius, same quadratic solve, same max(res)*4 iteration
+/// cap), over the Kokkos particle SoA + the ported analytic SDFs. Deterministic (atomic-min +
+/// Jacobi) -> matches CUDA for the same particle configuration. Runs on any Kokkos backend.
 #ifndef DEM_OUTPUT_SDF_HPP
 #define DEM_OUTPUT_SDF_HPP
 
+#include <algorithm>
 #include <Kokkos_Core.hpp>
 #include <vector>
 
@@ -21,8 +21,14 @@
 
 namespace peclet::dem {
 
-/// The value of a voxel without a neighbour value yet.
+/// The least value of a voxel without a neighbour value yet; a larger domain takes its extent
+/// (farValue).
 inline constexpr float kSdfFar = 100.0f;
+
+/// Farther than any distance in a domain of this size.
+inline float farValue(F3 dmin, F3 dmax) {
+  return std::max(kSdfFar, (dmax.x - dmin.x) + (dmax.y - dmin.y) + (dmax.z - dmin.z));
+}
 
 /// First-order upwind (Godunov) solution u of |grad u| = 1 at a cubic voxel of side h, from the
 /// smaller neighbour value of each axis: the largest set of the lowest values for which u is above
@@ -103,7 +109,8 @@ struct EikonalSweep {
   int rx, ry, rz;
   bool px, py, pz;
   F3 vox;
-  float h;  // = vox.x, the side of a cubic voxel
+  float h;        // = vox.x, the side of a cubic voxel
+  float farDist;  // farValue: the distance beyond a closed boundary
 
   KOKKOS_INLINE_FUNCTION void operator()(long idx) const {
     if (st(idx) == 1) {
@@ -114,7 +121,7 @@ struct EikonalSweep {
     const int z = (int)(idx / sz);
     const long rem = idx % sz;
     const int y = (int)(rem / sy), x = (int)(rem % sy);
-    float xm = 100.0f, xp = 100.0f, ym = 100.0f, yp = 100.0f, zm = 100.0f, zp = 100.0f;
+    float xm = farDist, xp = farDist, ym = farDist, yp = farDist, zm = farDist, zp = farDist;
     if (x > 0)
       xm = din(idx - 1);
     else if (px)
@@ -169,7 +176,8 @@ inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, 
 
   Kokkos::View<float*, CpMem> grid("sdf_grid", total);
   Kokkos::View<int*, CpMem> state("sdf_state", total);
-  Kokkos::deep_copy(grid, 100.0f);
+  const float farDist = farValue(dmin, dmax);
+  Kokkos::deep_copy(grid, farDist);
   Kokkos::deep_copy(state, 0);
 
   // SPLAT: each particle writes the exact analytic signed distance over its AABB band (atomic-min).
@@ -246,8 +254,9 @@ inline std::vector<float> generateSdf(int rx, int ry, int rz, F3 dmin, F3 dmax, 
   const bool cubic = vox.x == vox.y && vox.y == vox.z;
   Kokkos::View<float*, CpMem> in = grid, out = grid2;
   for (int it = 0; it < iters; ++it) {
-    const EikonalSweep<true> cubicSweep{in, out, state, rx, ry, rz, px, py, pz, vox, vox.x};
-    const EikonalSweep<false> sweep{in, out, state, rx, ry, rz, px, py, pz, vox, vox.x};
+    const EikonalSweep<true> cubicSweep{in, out, state, rx,  ry,    rz,
+                                        px, py,  pz,    vox, vox.x, farDist};
+    const EikonalSweep<false> sweep{in, out, state, rx, ry, rz, px, py, pz, vox, vox.x, farDist};
     const Kokkos::RangePolicy<CpExec> voxels(space, 0, total);
     if (cubic)
       Kokkos::parallel_for("peclet::dem::sdf::eikonal", voxels, cubicSweep);
