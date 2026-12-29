@@ -478,10 +478,9 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
                          sampleWallSdf(F3{pw.x, pw.y - eps, pw.z}, w, wallGrid),
                      sampleWallSdf(F3{pw.x, pw.y, pw.z + eps}, w, wallGrid) -
                          sampleWallSdf(F3{pw.x, pw.y, pw.z - eps}, w, wallGrid)};
-              n = scale3(n, 1.0f / unit);
             }
             const float ln = len3(n);
-            n = (ln > 1e-9f) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
+            n = (ln > 1e-9f * unit) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
 
             // For a sphere the nearest surface point is one radius toward the wall (−normal); its
             // signed gap to the wall is sdf − radius.
