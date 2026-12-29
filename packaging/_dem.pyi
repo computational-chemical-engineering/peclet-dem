@@ -336,7 +336,7 @@ class Simulation:
 
     def set_angular_velocities(self, angular_velocities: Annotated[NDArray[numpy.float32], dict(order='C')]) -> None:
         """
-        Set particle angular velocities (body frame; 1/time units, radians per time) from an (N, 3) array.
+        Set particle angular velocities (world frame; 1/time units, radians per time) from an (N, 3) array.
         """
 
     def set_inv_inertia(self, inv_inertia: Annotated[NDArray[numpy.float32], dict(order='C')]) -> None:
@@ -381,7 +381,7 @@ class Simulation:
 
     def get_angular_velocities(self) -> NDArray[numpy.float32]:
         """
-        Return particle angular velocities (body frame; 1/time units) as an (N, 3) numpy array.
+        Return particle angular velocities (world frame; 1/time units) as an (N, 3) numpy array.
         """
 
     def get_inv_inertia(self) -> NDArray[numpy.float32]:

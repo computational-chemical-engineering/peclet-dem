@@ -610,7 +610,7 @@ NB_MODULE(_dem, m) {
             s.setAngularVelocities(rows_of(a, 3, s, "set_angular_velocities"));
           },
           nb::arg("angular_velocities"),
-          "Set particle angular velocities (body frame; 1/time units, radians per time) from an "
+          "Set particle angular velocities (world frame; 1/time units, radians per time) from an "
           "(N, 3) array.")
       .def(
           "set_inv_inertia",
@@ -664,7 +664,7 @@ NB_MODULE(_dem, m) {
       .def(
           "get_angular_velocities",
           [](const Simulation& s) { return rows(s.getAngularVelocities(), 3); },
-          "Return particle angular velocities (body frame; 1/time units) as an (N, 3) numpy "
+          "Return particle angular velocities (world frame; 1/time units) as an (N, 3) numpy "
           "array.")
       .def(
           "get_inv_inertia", [](const Simulation& s) { return rows(s.getInvInertia(), 3); },
