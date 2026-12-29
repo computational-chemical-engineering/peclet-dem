@@ -53,6 +53,20 @@ def _deepest_overlap(pos, width, periodic):
     return worst
 
 
+def _mean_speed(s, comm):
+    vel = np.concatenate(comm.allgather(np.asarray(s.get_velocities())))
+    return np.linalg.norm(vel, axis=1).mean()
+
+
+def _rest_speed(s, comm):
+    """The mean speed, averaged over 41 moments in two time units, as in test_deep_bed.py."""
+    speeds = [_mean_speed(s, comm)]
+    for _ in range(40):
+        s.step_mpi(5)
+        speeds.append(_mean_speed(s, comm))
+    return np.mean(speeds)
+
+
 def _run(periodic):
     comm = MPI.COMM_WORLD
     width = PITCH * N + (0.0 if periodic else 1.0)
@@ -76,11 +90,11 @@ def _run(periodic):
     s.set_positions(pos[mine].astype(np.float32))
     s.set_velocities(np.zeros((int(mine.sum()), 3), np.float32))
     s.init_mpi(origin=lo, extent=extent, cells=cells, periodic=wrap)
-    s.step_mpi(600)
+    s.step_mpi(400)
+    speed = _rest_speed(s, comm)
     pos = np.concatenate(comm.allgather(np.asarray(s.get_positions())[:, :3]))
-    vel = np.concatenate(comm.allgather(np.asarray(s.get_velocities())))
     overlap = _deepest_overlap(pos, width, periodic)
-    speed, height = np.linalg.norm(vel, axis=1).mean(), np.quantile(pos[:, 2], 0.95)
+    height = np.quantile(pos[:, 2], 0.95)
     if comm.rank == 0:
         print(
             f"np={comm.size} periodic={periodic}: {len(pos)} grains, deepest overlap "
