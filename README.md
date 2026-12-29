@@ -15,6 +15,15 @@ Both ship the discrete-element (XPBD + Hertz–Mindlin) solver as `peclet.dem`; 
 exclusive in one environment — one venv per backend. Multi-GPU/MPI and AMD/HIP are source or
 container builds: see [Install & run](https://computational-chemical-engineering.github.io/peclet/DEPLOYMENT/).
 
+> **Known fault in the released 1.1.0: deep beds under gravity are crushed.** 60 layers of spheres end at 31
+> instead of 41 diameters in height, with grains inside each other; the fault begins at about 30 layers, and more
+> iterations or a smaller time step do not help. Dense flow is too fast (about 13 % through a hopper at a time step
+> of 0.03 sqrt(d / g)). Runs without gravity and `step_hertz` are not affected. It is repaired on `main` and in the
+> next release ([docs/deep_beds.md](docs/deep_beds.md)). Until then: for beds at rest use 1.0.0 with
+> `set_sleeping(False)`; for flow use `step_hertz` in calls of 100 steps or more, or 1.0.0 with
+> `set_sleeping(False)` and a time step of at most 0.008 sqrt(d / g) (about 2 % too fast).
+> To check a result: `compute_overlaps()` above 0.05 diameters in a bed at rest.
+
 Performance-portable Discrete Element Method (DEM) particle simulation: an XPBD solver with SDF-based point-shell collision detection. Built on **Kokkos + ArborX**, so the same source runs on **CUDA, HIP (AMD/LUMI), and OpenMP** backends (selected at build time by the install prefix). Optional MPI for domain partitioning, with **nanobind** Python bindings (zero-copy, via scikit-build-core) for scripting and visualization.
 
 > The CUDA implementation was retired (2026-06): the Kokkos `peclet.dem` module was validated against it before the CUDA sources were removed. Restore point: git tag `pre-cuda-retirement`.
