@@ -395,3 +395,27 @@ def test_a_push_does_not_move_a_sleeper(mass):
     assert s.num_asleep == 2
     assert np.array_equal(x[0], asleep_at)
     assert x[1, 2] == pytest.approx(3 * R, abs=5e-3)
+
+
+def test_max_overlap_counts_the_contacts_of_sleepers():
+    """Two grains fall asleep 0.1 deep in the floor and 0.2 in each other (no position solve until
+    then). The solver leaves their contacts out, and max_overlap used to read 0."""
+    s = dem.Simulation(10)
+    s.initialize_shape("sphere", radius=R)
+    s.set_domain((-20.0, -20.0, -1.0), (20.0, 20.0, 40.0))
+    s.set_periodic(False, False, False)
+    s.set_gravity((0.0, 0.0, -G))
+    s.set_material_params(0.0, 0.0, 0.5)
+    s.set_solver_iterations(0, 8)
+    s.add_plane((0.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    s.set_dt(DT)
+    s.set_positions(_f32([(0.0, 0.0, 0.4), (0.0, 0.0, 1.2)]))
+    s.set_velocities(np.zeros((2, 3), np.float32))
+    s.step(200)
+    assert s.num_asleep == 2
+    s.set_solver_iterations(8, 8)
+    s.step(1)
+    assert s.num_asleep == 2
+    seen = s.max_overlap
+    assert seen == pytest.approx(0.2, abs=2e-3)
+    assert seen == pytest.approx(s.compute_overlaps(), abs=1e-6)

@@ -747,10 +747,11 @@ NB_MODULE(_dem, m) {
           "Narrow-phase contact manifolds (touching pairs) resolved in the last step.")
       .def_prop_ro(
           "max_overlap", [](Simulation& s) { return s.maxOverlap(); },
-          "Maximum pair interpenetration recorded by the position solver in the last step (its "
-          "last-iteration residual, so it under-reports the committed overlap -- see "
-          "docs/archive/packing_investigation.md). compute_overlaps() measures the committed "
-          "state.")
+          "Largest interpenetration of the last step: what the position solver met in its last "
+          "iteration, so it under-reports the committed overlap (see "
+          "docs/archive/packing_investigation.md), and the overlap of the contacts of sleeping "
+          "particles with each other and with walls, which the solver leaves out. "
+          "compute_overlaps() measures the committed state.")
       .def("compute_overlaps", &Simulation::computeOverlaps,
            "Measure and return the maximum pair interpenetration of the current committed state. "
            "It sees this rank's particles only: in a distributed run a pair across a rank face is "

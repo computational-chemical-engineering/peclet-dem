@@ -189,6 +189,7 @@ inline void solveWithSleepers(Particles& P, int nc, int nm, float vRest) {
   }
   restoreInvMass();
   freezeAsleep(P.numReal, P.asleep, P.bodyState(), P.bodyPred());
+  recordFrozenOverlap(P.contacts, nc, P.contactSleep, P.maxOverlap);
 }
 
 /// One full XPBD DEM substep over the particle SoA (mirrors simulation.cpp Simulation::step()).

@@ -116,6 +116,20 @@ inline void computeContactSleep(Kokkos::View<const ContactC*, CpMem> contacts, i
   space.fence();
 }
 
+/// The overlap of the contacts that stay out of the solve (contactSleep) into `maxOverlap`, which
+/// the position loop has set from the contacts it solves. The narrow phase measured `dist` where
+/// the sleepers are held.
+inline void recordFrozenOverlap(Kokkos::View<const ContactC*, CpMem> contacts, int numContacts,
+                                Kokkos::View<const unsigned char*, CpMem> contactSleep,
+                                Kokkos::View<float, CpMem> maxOverlap) {
+  Kokkos::parallel_for(
+      "peclet::dem::frozen_overlap", Kokkos::RangePolicy<CpExec>(CpExec(), 0, numContacts),
+      KOKKOS_LAMBDA(int idx) {
+        if (contactSleep(idx) && -contacts(idx).dist > maxOverlap())
+          Kokkos::atomic_max(&maxOverlap(), -contacts(idx).dist);
+      });
+}
+
 /// Wake pass (before the solve): a sleeper is woken when actually disturbed. Over this substep's
 /// manifolds, one pairing it with an AWAKE body whose speed exceeds wakeSpeed wakes it (rule
 /// (a)). Also tallies each real body's live contact count into curCount for the caller's

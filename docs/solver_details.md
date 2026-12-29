@@ -412,7 +412,8 @@ normal keeps its over-relaxation hook (its multiplier is accumulated and clamped
 there is legitimately retractable).
 
 > `sim.max_overlap` is this loop's **last-iteration residual**, so it under-reports the committed
-> overlap. `sim.compute_overlaps()` re-runs broad + narrow phase on the committed state and is the
+> overlap. Contacts between two sleepers or a sleeper and a wall are not in the loop; their overlap
+> is added after it (`recordFrozenOverlap`). `sim.compute_overlaps()` re-runs broad + narrow phase on the committed state and is the
 > honest measurement.
 
 ---
