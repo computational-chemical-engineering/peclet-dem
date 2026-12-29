@@ -1440,7 +1440,10 @@ struct PGSManifoldSweep {
       // compression (position-solve pushback, chain oscillation) fire sub-threshold every substep
       // and would drain the bank as fast as it fills (measured: bank plateaued at ~1/6 of the
       // event flux with a v0til < 0 gate); the genuine rebound onset separates kinetically.
-      if (restRel.extent(0) > 0 && sf == 0 && v0til < -restVelThreshold * lenN) {
+      // Only a pair predicted to overlap releases: one that has opened is past its rebound, and
+      // pushing it on in every substep of its flight creates energy (docs/deep_beds.md).
+      if (restRel.extent(0) > 0 && sf == 0 && allowedApproach(idx) < 0.0f &&
+          v0til < -restVelThreshold * lenN) {
         float owed = restBank(idx);
         float vPeak = restVPeak.extent(0) > 0 ? restVPeak(idx) : 0.0f;
         // Orphan availability at the endpoints: makes budget-less fresh pairs under an event

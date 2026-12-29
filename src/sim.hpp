@@ -225,6 +225,21 @@ class Simulation : public ShapeRegistry {
     velocityNoticeGiven_ = gravityOn(P_) || (outsideChanges(P_) & kLoaded);
     return velocityNoticeGiven_;
   }
+  /// True ONCE, on rank 0: the 'poisson' restitution acts (gravity and the velocity solve are on)
+  /// at a restitution where dense flow was seen to gain kinetic energy without bound
+  /// (docs/deep_beds.md). The binding turns it into a warning.
+  bool takePoissonNotice() {
+    constexpr float kSafeRestitution = 0.8f;
+    if (poissonNoticeGiven_ || P_.restitutionModel != 1 || P_.velocityIterations <= 0)
+      return false;
+#ifdef PECLET_DEM_MPI
+    if (halo_->rank() != 0)
+      return false;
+#endif
+    poissonNoticeGiven_ =
+        gravityOn(P_) && std::max(P_.restitutionNormal, pairRestitutionMax_) > kSafeRestitution;
+    return poissonNoticeGiven_;
+  }
   // Select the single-GPU collision solves: true (default) = colored Gauss–Seidel for both the
   // restitution and the overlap solve, false = count-averaged Jacobi (legacy). For A/B validation.
   void setVelocityUseGS(bool useGS) { P_.velocityUseGS = useGS; }
@@ -448,6 +463,7 @@ class Simulation : public ShapeRegistry {
       h((xy.first * kMaxMaterials + xy.second) * 2 + 1) = friction;
     }
     Kokkos::deep_copy(P_.pairMaterials, h);
+    pairRestitutionMax_ = std::max(pairRestitutionMax_, restitution);
     P_.wakeRequested = true;
   }
   /// Give an SDF wall a material id so particle-wall (e, mu) also resolves via the pair table.
@@ -1090,6 +1106,8 @@ class Simulation : public ShapeRegistry {
  private:
   bool dtSet_ = false;  // set_dt was called: every stepper checks it (no silent default)
   bool velocityNoticeGiven_ = false;  // takeVelocityNotice: once per simulation
+  bool poissonNoticeGiven_ = false;   // takePoissonNotice: once per simulation
+  float pairRestitutionMax_ = 0.0f;   // largest restitution given to setPairMaterial
 #ifdef PECLET_DEM_MPI
   bool sleepingNoticeGiven_ = false;  // takeSleepingNotice: once per simulation
 #endif

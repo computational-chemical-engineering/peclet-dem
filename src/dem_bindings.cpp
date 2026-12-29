@@ -93,6 +93,13 @@ void warnWithoutVelocitySolve(Simulation& s) {
         "g t and is wrong for everything that reads it. Call set_solver_iterations(pos, vel) with "
         "vel > 0, for example (10, 8).");
 }
+void warnAboutPoisson(Simulation& s) {
+  if (s.takePoissonNotice())
+    warnAfterSteps(
+        "restitution model 'poisson' with a normal restitution above 0.8 under gravity: a dense, "
+        "moving packing can gain kinetic energy without bound. The model is meant for impacts on "
+        "beds. set_restitution_model('newton'), the default, does not gain energy.");
+}
 
 }  // namespace
 
@@ -350,7 +357,10 @@ NB_MODULE(_dem, m) {
            "releases e x the bank as a budget-capped separation-velocity target during unloading "
            "-- restores the multi-substep-impact rebound per-substep restitution cannot return; "
            "it keeps Newton's per-substep targets, -e x the approach on approaching contacts "
-           "only).")
+           "only). 'poisson' is for impacts on beds: in a dense, nearly elastic, moving packing it "
+           "can create kinetic energy without bound (measured: e = 1 at packing fraction 0.5, "
+           "e = 0.9 at 0.58); a step under gravity with a restitution above 0.8 says so once in a "
+           "UserWarning.")
       .def_prop_ro("restitution_model", &Simulation::restitutionModel, "'newton' or 'poisson'.")
       .def(
           "set_global_scale",
@@ -700,6 +710,7 @@ NB_MODULE(_dem, m) {
           [](Simulation& s, int n) {
             s.step(n);
             warnWithoutVelocitySolve(s);
+            warnAboutPoisson(s);
           },
           nb::arg("n") = 1,
           "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
@@ -905,6 +916,7 @@ NB_MODULE(_dem, m) {
                   "unlike in step(). Call set_sleeping(False) to state that and silence "
                   "this message.");
             warnWithoutVelocitySolve(s);
+            warnAboutPoisson(s);
           },
           nb::arg("n") = 1,
           "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "

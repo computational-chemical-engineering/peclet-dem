@@ -17,6 +17,8 @@ relative dynamics are those of g = 0). The gravity is small so that the adaptive
 (0.02 x 2 dt |g|) and the resting threshold (2 dt |g|) are far below the contact velocities: the
 solve is converged and almost every contact carries the material e.
 """
+import warnings
+
 import numpy as np
 import pytest
 
@@ -85,3 +87,36 @@ def test_restitution_target_has_no_switch():
     assert not hasattr(s.diagnostics, "restitution_target")
     s.set_restitution_model("poisson")      # Poisson keeps its Newton targets (R-C4)
     assert s.restitution_model == "poisson"
+
+
+@pytest.mark.parametrize(
+    "model, restitution, gravity, expected",
+    [
+        ("poisson", 0.9, -9.81, 1),
+        ("poisson", 0.8, -9.81, 0),
+        ("poisson", 0.9, 0.0, 0),  # the one-shot solve: the model does not act
+        ("newton", 0.9, -9.81, 0),
+    ],
+)
+@pytest.mark.parametrize("by_pair", [False, True])
+def test_the_poisson_model_warns_once_when_nearly_elastic(
+    model, restitution, gravity, expected, by_pair
+):
+    """It can gain kinetic energy without bound in dense flow (docs/deep_beds.md)."""
+    s = dem.Simulation(2)
+    s.initialize_shape("sphere", radius=0.5)
+    s.set_domain((-5.0,) * 3, (5.0,) * 3)
+    s.set_gravity((0.0, 0.0, gravity))
+    s.set_material_params(0.5 if by_pair else restitution, 0.0, 0.0)
+    if by_pair:
+        s.set_pair_material(0, 0, restitution, 0.0)
+    s.set_restitution_model(model)
+    s.set_solver_iterations(8, 4)
+    s.set_positions(np.zeros((1, 3), np.float32))
+    s.set_dt(1e-3)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        s.step(1)
+        s.step(1)
+    assert len(caught) == expected
+    assert all("'poisson'" in str(w.message) for w in caught)
