@@ -469,15 +469,15 @@ asleep, and the first call says so once, on rank 0. A grounded real body whose m
 `threshold_scale ×` the resting floor for `consecutive` substeps is put to sleep (velocity zeroed,
 integration skipped). A manifold with both endpoints asleep (a static wall counts as asleep) drops
 out of the colouring, the sweeps and the multilevel hierarchy, so a fully settled bed collapses to
-the broad/narrow-phase floor. A sleeper is given effective inverse mass `immovable_frac` of its own
-(0.01 by default, 0 = exactly immovable) for the solve, a relief for an awake grain wedged between
-sleepers. The motion a sleeper gains there is not kept: it stays where it fell asleep, because its
-contacts with walls and other sleepers are not solved and would not push back. Waking is then a
-physics decision — a fast approaching neighbour, and optionally a lost contact
-(`wake_on_lost_contact`). The external forces and
-torques are read at the start of every substep (`beginSleepStep`), whether they came through a
-setter or through `get_external_forces_view`: while any body carries one, nothing sleeps, and the
-sleepers wake before the predictor. A substep without sleeping (also `step_hertz`, `step_mpi`) wakes
+the broad/narrow-phase floor. A sleeper's inverse mass and inverse inertia are multiplied by
+`immovable_frac` for the solve (0.01 by default, 0 = exactly immovable), a relief for an awake grain
+wedged between sleepers. The motion a sleeper gains there is not kept: it stays where it fell
+asleep, because its contacts with walls and other sleepers are not solved and would not push back.
+Waking is then a physics decision — a fast approaching neighbour, and optionally a lost contact
+(`wake_on_lost_contact`). The external forces and torques are read at the start of every substep
+(`beginSleepStep`), whether they came through a setter or through `get_external_forces_view`: while
+any body carries one, nothing sleeps, and the sleepers wake before the predictor. A substep without
+sleeping (also `step_hertz`, `step_mpi`) wakes
 every body, so none is left frozen where such a step moved it. All sleepers also wake when the caller
 writes the position, orientation, velocity or spin of any body, asleep or awake (a setter or a
 zero-copy view; found by comparing with the state the last substep left, `outsideChanges`), and when

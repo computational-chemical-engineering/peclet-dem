@@ -68,9 +68,11 @@ judgement call in the moment.
 - **A loaded pair stays in the velocity solve although the projection opened it** (`docs/deep_beds.md`):
   never take only the pairs predicted to overlap. 60 layers fell through themselves in 1.1.0. Open: a
   loaded pair whose gap adds up to the reach over several substeps still leaves, and the bed moves briefly.
-- **Sleeping is an `invMassEff` swap around the solve call**, not a per-manifold mechanism. The small
-  inverse mass is a relief inside the solve only: `freezeAsleep` runs again after it, because a sleeper
-  that kept the push of its awake neighbours crept into the wall and the sleepers behind it.
+- **Sleeping is an `invMassEff` / `invInertiaEff` swap around the solve call**, not a per-manifold
+  mechanism. The small inverses are a relief inside the solve only: `freezeAsleep` runs again after it,
+  because a sleeper that kept the push of its awake neighbours crept into the wall and the sleepers
+  behind it. Scale mass and inertia together: a sleeper with its full inverse inertia turns along
+  under friction and keeps the grains on it moving.
 - **Whatever the caller does to a sleeping bed wakes it in the same substep** (`beginSleepStep`,
   `src/solve_driver.hpp`). External forces, torques and writes to a body's state (awake or asleep) are
   read from the DATA, because they also come in through the zero-copy views: never go back to flags in
