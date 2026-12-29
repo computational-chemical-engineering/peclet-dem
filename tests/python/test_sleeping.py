@@ -172,7 +172,9 @@ def test_a_change_from_outside_wakes_sleepers(name, skin):
     pos, change = CHANGES[name]
     on, off = _compare(pos, change, skin=skin)
     assert np.abs(off[-1] - off[0]).max() > 1e-3, "the change must move something"
-    assert np.array_equal(on, off), np.abs(on - off).max()
+    # A grain with two contacts gets its two stored impulses in the order of the threads.
+    tolerance = 1e-7 if len(pos) > 1 else 0.0
+    assert np.abs(on - off).max() <= tolerance, np.abs(on - off).max()
 
 
 @pytest.mark.parametrize("velocity", [0.2, -0.2], ids=["up", "down"])
