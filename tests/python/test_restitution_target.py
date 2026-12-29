@@ -93,13 +93,14 @@ def test_restitution_target_has_no_switch():
     "model, restitution, gravity, expected",
     [
         ("poisson", 0.9, -9.81, 1),
-        ("poisson", 0.8, -9.81, 0),
+        ("poisson", 0.1, -9.81, 1),
+        ("poisson", 0.0, -9.81, 0),  # nothing is released
         ("poisson", 0.9, 0.0, 0),  # the one-shot solve: the model does not act
         ("newton", 0.9, -9.81, 0),
     ],
 )
 @pytest.mark.parametrize("by_pair", [False, True])
-def test_the_poisson_model_warns_once_when_nearly_elastic(
+def test_the_poisson_model_warns_once_under_gravity(
     model, restitution, gravity, expected, by_pair
 ):
     """It can gain kinetic energy without bound in dense flow (docs/deep_beds.md)."""
@@ -107,7 +108,7 @@ def test_the_poisson_model_warns_once_when_nearly_elastic(
     s.initialize_shape("sphere", radius=0.5)
     s.set_domain((-5.0,) * 3, (5.0,) * 3)
     s.set_gravity((0.0, 0.0, gravity))
-    s.set_material_params(0.5 if by_pair else restitution, 0.0, 0.0)
+    s.set_material_params(0.0 if by_pair else restitution, 0.0, 0.0)
     if by_pair:
         s.set_pair_material(0, 0, restitution, 0.0)
     s.set_restitution_model(model)

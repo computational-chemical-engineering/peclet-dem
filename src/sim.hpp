@@ -226,10 +226,9 @@ class Simulation : public ShapeRegistry {
     return velocityNoticeGiven_;
   }
   /// True ONCE, on rank 0: the 'poisson' restitution acts (gravity and the velocity solve are on)
-  /// at a restitution where dense flow was seen to gain kinetic energy without bound
-  /// (docs/deep_beds.md). The binding turns it into a warning.
+  /// with a restitution above 0: a dense, moving packing can then gain kinetic energy without
+  /// bound (docs/deep_beds.md). The binding turns it into a warning.
   bool takePoissonNotice() {
-    constexpr float kSafeRestitution = 0.8f;
     if (poissonNoticeGiven_ || P_.restitutionModel != 1 || P_.velocityIterations <= 0)
       return false;
 #ifdef PECLET_DEM_MPI
@@ -237,7 +236,7 @@ class Simulation : public ShapeRegistry {
       return false;
 #endif
     poissonNoticeGiven_ =
-        gravityOn(P_) && std::max(P_.restitutionNormal, pairRestitutionMax_) > kSafeRestitution;
+        gravityOn(P_) && std::max(P_.restitutionNormal, pairRestitutionMax_) > 0.0f;
     return poissonNoticeGiven_;
   }
   // Select the single-GPU collision solves: true (default) = colored Gauss–Seidel for both the

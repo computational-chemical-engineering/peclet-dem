@@ -96,9 +96,9 @@ void warnWithoutVelocitySolve(Simulation& s) {
 void warnAboutPoisson(Simulation& s) {
   if (s.takePoissonNotice())
     warnAfterSteps(
-        "restitution model 'poisson' with a normal restitution above 0.8 under gravity: a dense, "
-        "moving packing can gain kinetic energy without bound. The model is meant for impacts on "
-        "beds. set_restitution_model('newton'), the default, does not gain energy.");
+        "restitution model 'poisson' under gravity: a dense, moving packing can gain kinetic "
+        "energy without bound (a settled or a falling bed did not). The model is meant for impacts "
+        "on beds. set_restitution_model('newton'), the default, does not gain energy.");
 }
 
 }  // namespace
@@ -357,10 +357,10 @@ NB_MODULE(_dem, m) {
            "releases e x the bank as a budget-capped separation-velocity target during unloading "
            "-- restores the multi-substep-impact rebound per-substep restitution cannot return; "
            "it keeps Newton's per-substep targets, -e x the approach on approaching contacts "
-           "only). 'poisson' is for impacts on beds: in a dense, nearly elastic, moving packing it "
-           "can create kinetic energy without bound (measured: e = 1 at packing fraction 0.5, "
-           "e = 0.9 at 0.58); a step under gravity with a restitution above 0.8 says so once in a "
-           "UserWarning.")
+           "only). 'poisson' is for impacts on beds: a dense, moving packing can gain kinetic "
+           "energy without bound (measured: a factor 2e4 at e = 0.8 and packing fraction 0.52 to "
+           "0.58, and 9 to 18 for a moment at e = 0.5 and 0.53); a settled or a falling bed did "
+           "not. A step under gravity with a restitution above 0 says so once in a UserWarning.")
       .def_prop_ro("restitution_model", &Simulation::restitutionModel, "'newton' or 'poisson'.")
       .def(
           "set_global_scale",
