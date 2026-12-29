@@ -8,7 +8,9 @@ The bitwise runs have no friction: the friction solves ignore a sliding speed be
 an absolute number that is still there. It is far below every speed of a grain, but not zero bits.
 
 The runs are made in one child process on one thread, because the impulse solver is reproducible bit by bit only
-there. On a GPU, where the order of the atomic sums is not fixed, the bitwise test takes the tolerance as well.
+there. On a GPU the order of the contacts, and with it the order of the sweeps, changes from run to run: grains with
+many surface points differ between two runs in the same units by up to order one within 10 substeps. Those scenes are
+skipped there, and the others take the tolerance.
 """
 import os
 import subprocess
@@ -248,6 +250,10 @@ def case_hertz_mixture(u):
 CASES = {k[5:]: v for k, v in list(globals().items()) if k.startswith("case_")}
 
 
+# Impulse solves of grains with many surface points: no two runs on a GPU are the same.
+ORDER_DEPENDENT = {"box", "tube", "grid_shape", "mixture_in_bowl", "restitution", "relax"}
+
+
 def state(s, u):
     """Position, velocity, orientation and angular velocity in size-1 units, one row per grain."""
     n = s.num_particles
@@ -288,6 +294,11 @@ def runs(tmp_path_factory):
         return dict(f)
 
 
+def skip_order_dependent(runs, case):
+    if runs["on_gpu"] and case in ORDER_DEPENDENT:
+        pytest.skip("on a GPU this scene differs between two runs in the same units")
+
+
 def differences(got, ref):
     """The largest difference at each mark, as a fraction of the largest value."""
     return [float(np.abs(g - r).max() / np.abs(r).max()) for g, r in zip(got, ref)]
@@ -302,6 +313,7 @@ def assert_close(got, ref):
 @pytest.mark.parametrize("name", EXACT)
 @pytest.mark.parametrize("case", CASES)
 def test_a_scaling_by_powers_of_two_changes_no_bit(runs, case, name):
+    skip_order_dependent(runs, case)
     ref, got = runs[f"{case}|one_smooth"], runs[f"{case}|{name}"]
     if runs["on_gpu"]:
         assert_close(got, ref)
@@ -312,6 +324,7 @@ def test_a_scaling_by_powers_of_two_changes_no_bit(runs, case, name):
 @pytest.mark.parametrize("name", ROUNDED)
 @pytest.mark.parametrize("case", CASES)
 def test_millimeters_and_kilometers_change_only_the_round_off(runs, case, name):
+    skip_order_dependent(runs, case)
     ref, got = runs[f"{case}|one"], runs[f"{case}|{name}"]
     assert_close(got, ref)
 
