@@ -72,7 +72,7 @@ inline void accumulateNormalImpulse(Kokkos::View<ContactC*, CpMem> contacts, int
           if (approach <= 0.0f)
             return;
           const float w_n = computeW(rA, n, invMA, invIA);
-          if (w_n > 1e-6f)
+          if (w_n > 0.0f)
             contacts(idx).friction_lambda_n += approach / w_n;
           return;
         }
@@ -91,7 +91,7 @@ inline void accumulateNormalImpulse(Kokkos::View<ContactC*, CpMem> contacts, int
         if (approach <= 0.0f)
           return;
         const float w_n = computeW(rA, n, invMA, invIA) + computeW(rB, n, invMB, invIB);
-        if (w_n > 1e-6f)
+        if (w_n > 0.0f)
           contacts(idx).friction_lambda_n += approach / w_n;
       });
   space.fence();
@@ -129,7 +129,7 @@ inline void computePlaneLoad(Kokkos::View<ContactC*, CpMem> contacts, int numCon
         if (approach <= 0.0f)
           return;
         const float w_n = computeW(rA, n, invMA, invIA);
-        contacts(idx).friction_lambda_n = (w_n > 1e-6f) ? approach / w_n : 0.0f;
+        contacts(idx).friction_lambda_n = (w_n > 0.0f) ? approach / w_n : 0.0f;
         Kokkos::atomic_max(&planeFriction(idA, 0), approach / invMA);
       });
   space.fence();
@@ -231,7 +231,7 @@ inline void solveContactFriction(Kokkos::View<const ContactC*, CpMem> contacts, 
                                     rnB.y * rnB.y * invIB.y + rnB.z * rnB.z * invIB.z
                               : invMA + invMB + detail::genInvMass(rnA, invIA, qA) +
                                     detail::genInvMass(rnB, invIB, qB);
-        if (w_t < 1e-6f)
+        if (w_t <= 0.0f)
           return;
 
         // friction_lambda_n now carries the accumulated force-chain load for BOTH body-body and

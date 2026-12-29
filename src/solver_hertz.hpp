@@ -338,7 +338,7 @@ inline void hertzWallForces(Kokkos::View<const int*, CpMem> candSlots, int numCa
           const F3 cpt = scale3(cSum, 1.0f / fnSum);
           F3 nhat = nSum;
           const float nl = len3(nhat);
-          if (nl > 1e-9f)
+          if (nl > 1e-9f * fnSum)
             nhat = scale3(nhat, 1.0f / nl);
           const F3 rA = sub3(cpt, p);
           const F3 vWall = add3(w.linVel, cross3v(w.angVel, sub3(cpt, w.center)));
@@ -643,7 +643,7 @@ inline void hertzShapePairForces(Kokkos::View<const int* [2], CpMem> pairs, int 
         const F3 cpt = scale3(cSum, 1.0f / fnSum);
         F3 nhat = nSum;
         const float nl = len3(nhat);
-        if (nl > 1e-9f)
+        if (nl > 1e-9f * fnSum)
           nhat = scale3(nhat, 1.0f / nl);
         const F3 rA = sub3(cpt, posA), rB = sub3(cpt, posB);
         const F3 vrel = sub3(add3(vA, cross3v(wA, rA)), add3(vB, cross3v(wB, rB)));

@@ -1528,7 +1528,7 @@ struct PGSManifoldSweep {
                             ? 0.0f
                             : invMassB + genInvMass(cross3v(rBavg, that), invIB, qB);
             wT = wAt + wBt;
-            if (wT > 1e-9f)
+            if (wT > 0.0f)
               ltNew = add3(ltOld, scale3(that, -vtLen / wT));
           }
           ltNew = sub3(ltNew, scale3(nhat, dot3(ltNew, nhat)));
@@ -1551,7 +1551,7 @@ struct PGSManifoldSweep {
             lambdaT(idx, 1) = ltNew.y;
             lambdaT(idx, 2) = ltNew.z;
             const float dLen = Kokkos::sqrt(dot3(dApp, dApp));
-            if (wT > 1e-9f)
+            if (wT > 0.0f)
               recordCorrection(idx, lenN, dLen * wT);
             if (applyA) {
               applyLinear(realA, dApp, invMassA);

@@ -74,9 +74,9 @@ inline void predictVelocity(int n, const BodyState& bodies, const BodyPred& pred
           if (invI.x > 0.0f || invI.y > 0.0f || invI.z > 0.0f) {
             const F4 q = ldF4(quat, i);
             F3 wb = invRotateVector(q, ldF3(angVel, i));
-            const F3 Ib{(invI.x > 1e-9f) ? 1.0f / invI.x : 0.0f,
-                        (invI.y > 1e-9f) ? 1.0f / invI.y : 0.0f,
-                        (invI.z > 1e-9f) ? 1.0f / invI.z : 0.0f};
+            const F3 Ib{(invI.x > 0.0f) ? 1.0f / invI.x : 0.0f,
+                        (invI.y > 0.0f) ? 1.0f / invI.y : 0.0f,
+                        (invI.z > 0.0f) ? 1.0f / invI.z : 0.0f};
             const F3 Lb{Ib.x * wb.x, Ib.y * wb.y, Ib.z * wb.z};
             const F3 wxL = cross3v(wb, Lb);
             // Euler's equations in the body (principal) frame:
@@ -300,7 +300,7 @@ inline void applyThermostat(int numReal, const BodyState& bodies, const Thermost
     if (ndof <= 0 || bath.kB <= 0)
       return 1.0f;
     const double Tcur = (2.0 * ke) / (ndof * bath.kB);
-    if (Tcur < 1e-6)
+    if (Tcur <= 1e-6 * bath.temperature)  // too cold to be heated by a factor
       return 1.0f;
     double f = 1.0 + (dt / bath.tau) * (bath.temperature / Tcur - 1.0);
     if (f < 0.0)

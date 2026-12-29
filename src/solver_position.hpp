@@ -118,7 +118,7 @@ inline void solvePosition(Kokkos::View<const ContactC*, CpMem> contacts, int num
         const float wA = invMassA;
         const float wB = invMassB;
         const float wTotal = wA + wB;
-        if (wTotal < 1e-6f)
+        if (wTotal <= 0.0f)
           return;
         // Mass-split Jacobi: the same numerator against copies of mass m / n.
         const float wSolve =
@@ -521,7 +521,7 @@ struct PositionContactSweep {
     // no rotational term, and |dLambda| wTotal is the true relative position change
     // (docs/contact_physics_followups.md §3.3, WO-B1).
     const float wTotal = invMassA + invMassB;
-    if (wTotal < 1e-6f)
+    if (wTotal <= 0.0f)
       return;
     if (C < 0.0f)
       Kokkos::atomic_max(&maxOverlap(), -C);
