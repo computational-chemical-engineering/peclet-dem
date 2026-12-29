@@ -337,7 +337,7 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
     debugCaptureOwnedContacts(P, halo, ncOwned);
   int nmOwned = 0;
   reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot, ncOwned,
-                            &nmOwned);
+                            &nmOwned, velocityContactReach(P), P.manifoldGap);
   const int nmVisible = readInt(P.manifoldCount);
 
   // 4-6. The shared modern velocity + position solve, distributed: rank-local colouring over the

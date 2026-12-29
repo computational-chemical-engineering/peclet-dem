@@ -1087,6 +1087,9 @@ struct PGSManifoldSweep {
   // Hub-copy slot overrides + split relaxation (docs/contact_solve_framework.md §4.4, §4.5);
   // empty = realIdx, no relaxation. Every state access below uses realA / realB.
   SlotOverride ov{};
+  // Allowed approach speed of a closed pair not predicted to overlap (boundOpenContacts); < 0:
+  // the restitution law.
+  Kokkos::View<const float*, CpMem> allowedApproach{};
 
   /// The endpoints' velocities (B on a wall: the wall's average velocity, zero spin).
   struct PairVelocity {
@@ -1339,6 +1342,18 @@ struct PGSManifoldSweep {
     return draw;
   }
 
+  /// The approach (times lenN) the normal impulse solves for. A pair not predicted to overlap: the
+  /// allowed one, or e times the speed at which it separated if that is more -- resisting earlier
+  /// would create energy (Moreau's law for a separating pair). Else the restitution law, solveOne.
+  KOKKOS_FORCEINLINE_FUNCTION float approachTarget(int idx, float v0til, float restitution,
+                                                   float lenN) const {
+    if (allowedApproach(idx) >= 0.0f)
+      return Kokkos::fmax(allowedApproach(idx) * lenN, -restitution * v0til);
+    if (restRel.extent(0) > 0)
+      return v0til > 0.0f ? -restitution * v0til : 0.0f;
+    return Kokkos::fabs(vn0(idx)) >= restVelThreshold * lenN ? -restitution * v0til : 0.0f;
+  }
+
   KOKKOS_FUNCTION void solveOne(int idx) const {
     using detail::genInvMass;
     using detail::ld3;
@@ -1384,10 +1399,7 @@ struct PGSManifoldSweep {
       // (§4.1); Newton's 0 for a pre-separating contact CREATED energy (+13 % in one step of a
       // dense e = 1 cluster). The Poisson bank (restRel non-empty) keeps Newton's per-substep
       // targets, whose micro-reflections its accounting relies on (R-C4).
-      const float target =
-          restRel.extent(0) > 0
-              ? ((v0til > 0.0f) ? -restitution * v0til : 0.0f)
-              : ((Kokkos::fabs(vn0(idx)) >= restVelThreshold * lenN) ? -restitution * v0til : 0.0f);
+      const float target = approachTarget(idx, v0til, restitution, lenN);
       const float vtil = sgn * vn;
       float dp = (vtil - target) / wTotal;
       if (ov.relax(realA, realB))
@@ -1584,7 +1596,8 @@ inline PGSManifoldSweep makePGSManifoldSweep(
     Kokkos::View<float*, CpMem> lambdaAcc, Kokkos::View<const float*, CpMem> vn0,
     Kokkos::View<const unsigned char*, CpMem> sideFlag, Kokkos::View<float* [3], CpMem> lambdaT,
     float frictionDynamic, Kokkos::View<const float* [3], CpMem> vt0, float restitutionTangent,
-    Kokkos::View<const float*, CpMem> posImpulse, const PoissonBankViews& bank) {
+    Kokkos::View<const float*, CpMem> posImpulse, const PoissonBankViews& bank,
+    Kokkos::View<const float*, CpMem> allowedApproach) {
   return PGSManifoldSweep{manifolds,          bodies.invMass,
                           bodies.invInertia,  bodies.quat,
                           bodies.velPred,     bodies.angVelPred,
@@ -1597,7 +1610,8 @@ inline PGSManifoldSweep makePGSManifoldSweep(
                           restitutionTangent, posImpulse,
                           bank.bank,          bank.rel,
                           bank.vPeak,         bank.orphan,
-                          bank.orphanPeak,    bodies.ov};
+                          bank.orphanPeak,    bodies.ov,
+                          allowedApproach};
 }
 
 /// Returns true when the sweep (or, with `loop`, the whole iteration loop) was submitted;

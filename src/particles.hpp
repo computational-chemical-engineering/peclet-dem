@@ -205,6 +205,10 @@ struct Particles {
   Kokkos::View<float*, CpMem> bodyOrphan;
   Kokkos::View<float*, CpMem> bodyOrphanVPeak;
   Kokkos::View<unsigned char*, CpMem> prevMatched;  // scratch: prev-ledger entry seen this substep
+  // Closed pairs that are not predicted to overlap (open_contacts.hpp): per manifold its smallest
+  // predicted gap, and the approach speed the velocity solve still allows it.
+  Kokkos::View<float*, CpMem> manifoldGap;
+  Kokkos::View<float*, CpMem> allowedApproach;
   // Side flags for the STABILIZATION pass (0 = symmetric): zeroed for the main momentum-
   // conserving sweeps, filled from persistence+grounding only if statics fail to converge.
   Kokkos::View<unsigned char*, CpMem> sideFlags;
@@ -586,6 +590,8 @@ struct Particles {
     bodyOrphan = Kokkos::View<float*, CpMem>("bodyOrphan", cap);
     bodyOrphanVPeak = Kokkos::View<float*, CpMem>("bodyOrphanVPeak", cap);
     prevMatched = Kokkos::View<unsigned char*, CpMem>("prevMatched", maxContacts);
+    manifoldGap = Kokkos::View<float*, CpMem>("manifoldGap", maxContacts);
+    allowedApproach = Kokkos::View<float*, CpMem>("allowedApproach", maxContacts);
     sideFlags = Kokkos::View<unsigned char*, CpMem>("sideFlags", maxContacts);
     heightLevel = Kokkos::View<int*, CpMem>("heightLevel", cap);
     levelKey = Kokkos::View<int*, CpMem>("levelKey", maxContacts);

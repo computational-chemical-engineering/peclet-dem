@@ -22,6 +22,7 @@
 #include <Kokkos_Sort.hpp>
 #include <utility>
 
+#include "contact_reach.hpp"
 #include "dem_portable.hpp"  // F4, cross3
 
 namespace peclet::dem {
@@ -680,13 +681,14 @@ KOKKOS_INLINE_FUNCTION void decodeKey(std::uint64_t key, int& bodyA, int& bodyB)
   bodyB = (v == 0xFFFFFFFFu) ? -1 : static_cast<int>(v);
 }
 
-/// Per-contact transform to a single-point manifold, aligned to the canonical pair. Inactive
-/// contacts (dist > 0) contribute a zero manifold with num_points = 0. Mirrors ContactToManifold +
-/// TransformAndFilter from contact_preprocessing.cu.
-KOKKOS_INLINE_FUNCTION ManifoldC transformContact(const ContactC& c) {
+/// Per-contact transform to a single-point manifold, aligned to the canonical pair. Contacts that
+/// are not closed (`reach`; by default dist > 0) contribute a zero manifold with num_points = 0.
+/// Mirrors ContactToManifold + TransformAndFilter from contact_preprocessing.cu.
+KOKKOS_INLINE_FUNCTION ManifoldC transformContact(const ContactC& c,
+                                                  const ContactReach& reach = {}) {
   ManifoldC m{};
   const int idA = c.bodyA, idB = c.bodyB;
-  if (c.dist > 0.0f) {
+  if (!reach.closed(c)) {
     m.num_points = 0;
     return m;  // inactive (sums already zero)
   }
@@ -768,11 +770,16 @@ inline int partitionContacts(Kokkos::View<ContactC*, CpMem> contacts, int n, con
 /// get kNonOwnedPairBit in their key, so the sort puts the owned manifolds first, [0, nmOwned) in
 /// their old relative order, and the non-owned ones after them; `*numOwnedManifolds` receives
 /// nmOwned. The defaults reproduce the single-rank reduction exactly.
+///
+/// `reach`: which contacts are closed; `outGap` (optional) receives the smallest c.dist over each
+/// manifold's closed contacts.
 inline int reduceContactsToManifolds(Kokkos::View<const ContactC*, CpMem> contacts, int n,
                                      Kokkos::View<ManifoldC*, CpMem> outManifolds,
                                      Kokkos::View<int, CpMem> outCount,
                                      Kokkos::View<int*, CpMem> contactSlot = {},
-                                     int numOwnedContacts = -1, int* numOwnedManifolds = nullptr) {
+                                     int numOwnedContacts = -1, int* numOwnedManifolds = nullptr,
+                                     const ContactReach& reach = {},
+                                     Kokkos::View<float*, CpMem> outGap = {}) {
   CpExec space;
   if (n == 0) {
     Kokkos::deep_copy(space, outCount, 0);
@@ -839,13 +846,19 @@ inline int reduceContactsToManifolds(Kokkos::View<const ContactC*, CpMem> contac
         }
       });
 
+  if (outGap.extent(0) > 0)
+    Kokkos::deep_copy(space, Kokkos::subview(outGap, Kokkos::pair<int, int>(0, numSeg)),
+                      Kokkos::Experimental::finite_max_v<float>);
+
   // 5. Accumulate each contact's transformed manifold into its segment (atomic; order-independent).
   Kokkos::View<const ContactC*, CpMem> ct = contacts;
   Kokkos::View<int*, CpMem> pm = perm;
   Kokkos::parallel_for(
       "peclet::dem::cp::accum", Kokkos::RangePolicy<CpExec>(space, 0, n), KOKKOS_LAMBDA(int p) {
-        const ManifoldC m = transformContact(ct(pm(p)));
+        const ManifoldC m = transformContact(ct(pm(p)), reach);
         const int s = sid(p);
+        if (m.num_points > 0 && outGap.extent(0) > 0)
+          Kokkos::atomic_min(&outGap(s), ct(pm(p)).dist);
         Kokkos::atomic_add(&out(s).num_points, m.num_points);
         Kokkos::atomic_add(&out(s).normal_sum.x, m.normal_sum.x);
         Kokkos::atomic_add(&out(s).normal_sum.y, m.normal_sum.y);

@@ -15,6 +15,7 @@
 #include "contact_preprocessing.hpp"
 #include "integration.hpp"
 #include "narrowphase.hpp"
+#include "open_contacts.hpp"
 #include "particles.hpp"
 #include "periodicity.hpp"
 #include "sleeping.hpp"      // island sleeping / freezing (single-GPU statics)
@@ -75,6 +76,8 @@ inline void growContactBuffers(Particles& P, long nBodies, long floorWant = 0) {
     P.prevMatched = Kokkos::View<unsigned char*, CpMem>("prevMatched", want);
     P.velPerm = Kokkos::View<int*, CpMem>("velPerm", want);
     P.commitPerm = Kokkos::View<int*, CpMem>("commitPerm", want);
+    P.manifoldGap = Kokkos::View<float*, CpMem>("manifoldGap", want);
+    P.allowedApproach = Kokkos::View<float*, CpMem>("allowedApproach", want);
     P.sideFlags = Kokkos::View<unsigned char*, CpMem>("sideFlags", want);
     P.prevLambdaT = Kokkos::View<float* [3], CpMem>("prevLambdaT", want);
     P.contactSlot = Kokkos::View<int*, CpMem>("contactSlot", want);
@@ -271,7 +274,8 @@ inline void demStep(Particles& P) {
   Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
   const int nc = narrowPhaseGrow(P, np, margin);
 
-  reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot);
+  reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot, -1,
+                            nullptr, velocityContactReach(P), P.manifoldGap);
   const int nm = readInt(P.manifoldCount);
 
   // Full modern velocity + position solve (warm-started colored PGS, gravity statics /
