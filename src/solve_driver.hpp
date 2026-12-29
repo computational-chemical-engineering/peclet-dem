@@ -1835,7 +1835,8 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   // Island sleeping (single-GPU statics, gravity on, no external drag): both-asleep manifolds /
   // contacts are excluded from the colouring / sweeps / multilevel hierarchy (their masks were
   // filled by the caller). Empty views leave every colouring bit-identical to the sleeping-off
-  // path. The caller has already swapped P.invMass to the effective (sleeper -> 0) inverse mass.
+  // path. The caller has already swapped P.invMass and P.invInertia to the effective ones (small
+  // for a sleeper).
   const bool sleepOn = P.sleepStep;
   const Kokkos::View<const unsigned char*, CpMem> mSleep =
       sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.manifoldSleep)

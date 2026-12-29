@@ -60,18 +60,30 @@ inline void freezeAsleep(int numReal, Kokkos::View<const unsigned char*, CpMem> 
   space.fence();
 }
 
-/// Effective inverse mass for the solve: `sleeperFrac` of its own for a sleeping body (real, or a
-/// periodic ghost whose real is asleep), the real one for everything else. Built over the
-/// full body-slot span (owned + ghosts); the driver's swap points every solve kernel at it.
-inline void buildInvMassEff(int numBodies, Kokkos::View<const unsigned char*, CpMem> asleep,
-                            Kokkos::View<const int*, CpMem> realIdx,
-                            Kokkos::View<const float*, CpMem> invMass,
-                            Kokkos::View<float*, CpMem> invMassEff, float sleeperFrac) {
+/// Inverse mass and body-frame principal inverse inertia, per body slot.
+struct BodyInverses {
+  Kokkos::View<float*, CpMem> mass;
+  Kokkos::View<float* [3], CpMem> inertia;
+};
+
+/// Effective inverse mass and inertia for the solve: `sleeperFrac` of its own for a sleeping body
+/// (real, or a periodic ghost whose real is asleep), the real ones for everything else. Both, or a
+/// sleeper would turn under friction as a free body and give its awake neighbours little hold.
+/// Built over the full body-slot span (owned + ghosts); the driver's swap points every solve kernel
+/// at them.
+inline void buildSleeperInverses(int numBodies, Kokkos::View<const unsigned char*, CpMem> asleep,
+                                 Kokkos::View<const int*, CpMem> realIdx, const BodyInverses& real,
+                                 const BodyInverses& eff, float sleeperFrac) {
+  const auto invMass = real.mass, invMassEff = eff.mass;
+  const auto invInertia = real.inertia, invInertiaEff = eff.inertia;
   CpExec space;
   Kokkos::parallel_for(
-      "peclet::dem::inv_mass_eff", Kokkos::RangePolicy<CpExec>(space, 0, numBodies),
+      "peclet::dem::sleeper_inverses", Kokkos::RangePolicy<CpExec>(space, 0, numBodies),
       KOKKOS_LAMBDA(int i) {
-        invMassEff(i) = asleep(realIdx(i)) ? sleeperFrac * invMass(i) : invMass(i);
+        const bool held = asleep(realIdx(i)) != 0;
+        invMassEff(i) = held ? sleeperFrac * invMass(i) : invMass(i);
+        for (int c = 0; c < 3; ++c)
+          invInertiaEff(i, c) = held ? sleeperFrac * invInertia(i, c) : invInertia(i, c);
       });
   space.fence();
 }

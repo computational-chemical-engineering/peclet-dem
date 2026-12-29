@@ -397,6 +397,25 @@ def test_a_push_does_not_move_a_sleeper(mass):
     assert x[1, 2] == pytest.approx(3 * R, abs=5e-3)
 
 
+def test_a_sleeper_does_not_turn_under_friction():
+    """A slowly spinning grain falls on a sleeping one and sticks: the slip at the contact stops in
+    that step, as on a fixed body. A sleeper with its full inverse inertia turned along inside the
+    solve, and 0.4 of the slip was left."""
+    s = _dropped_on(1.0)
+    spin = 0.5
+    s.set_angular_velocities(_f32([(0.0, 0.0, 0.0), (spin, 0.0, 0.0)]))
+    s.step(65)
+    assert s.num_asleep == 1
+    for _ in range(100):
+        s.step(1)
+        v = np.asarray(s.get_velocities())[1]
+        if v[2] > -1.0:
+            break
+    assert s.num_asleep == 1
+    slip = v[1] + np.asarray(s.get_angular_velocities())[1, 0] * R  # w x (0, 0, -R)
+    assert abs(slip) < 0.03 * spin * R
+
+
 def test_max_overlap_counts_the_contacts_of_sleepers():
     """Two grains fall asleep 0.1 deep in the floor and 0.2 in each other (no position solve until
     then). The solver leaves their contacts out, and max_overlap used to read 0."""

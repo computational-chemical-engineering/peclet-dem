@@ -292,7 +292,7 @@ class Simulation : public ShapeRegistry {
   /// grounded is put to sleep: velocity zeroed, integration skipped, and a manifold whose BOTH
   /// endpoints are asleep (a static wall counts) is excluded from the colouring / sweeps /
   /// multilevel hierarchy — so a settled bed collapses to the broad/narrow-phase floor. A sleeper
-  /// keeps a small POSITIVE effective inverse mass in the solve (sleepImmovableFrac x its own;
+  /// keeps a small POSITIVE inverse mass and inertia in the solve (sleepImmovableFrac x its own;
   /// heavy but not perfectly rigid), so an awake body wedged between sleepers relieves against them
   /// instead of the PGS normal impulse diverging; what it gains there is not kept, so it does not
   /// move. It wakes only when disturbed (fast approaching neighbour, contact-set change).

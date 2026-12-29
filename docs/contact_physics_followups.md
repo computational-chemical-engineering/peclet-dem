@@ -178,8 +178,8 @@ The coarse vertex q (§13.2) carries `μ_q = a m/k`. Its spin inertia is the sam
     ratio = float(k(q)) / float(max(1, a(q)));   invIc(q) = invInertia(q) * ratio   // per component
 
 - At np 1 without copies, `invIc = P.invInertia` bitwise.
-- The sleep swap touches only `invMass` (`step_solve.hpp:255`), so the coarse inertia source is
-  `P.invInertia`, as in the fine PGS.
+- The sleep swap covers `invMass` and `invInertia` (`solveWithSleepers`; `invInertia` since
+  2026-12-29), so the coarse inertia source is `P.invInertia`, as in the fine PGS.
 - Sleepers never aggregate (`excludeImmovable`). As singleton crossing endpoints their coarse row
   equals the fine row (d = 0 ⇒ T = Tau).
 

@@ -159,35 +159,40 @@ inline void rampGrowth(Particles& P) {
 /// The contact solve of a substep with island sleeping. Wake any sleeper actually disturbed (fast
 /// approaching neighbour, or a change in its contact set), then flag the frozen (both-asleep)
 /// manifolds/contacts, which stay out of the solve, and give every sleeper a small effective
-/// inverse mass by swapping P.invMass -> P.invMassEff. It is a relief for an awake body wedged
-/// between sleepers, inside the solve only: the sleepers are held again afterwards. The ledger
-/// still carries the frozen force network. `vRest`: the resting floor, 2 dt |g|.
+/// inverse mass and inertia by swapping P.invMass -> P.invMassEff and P.invInertia ->
+/// P.invInertiaEff. It is a relief for an awake body wedged between sleepers, inside the solve
+/// only: the sleepers are held again afterwards. The ledger still carries the frozen force network.
+/// `vRest`: the resting floor, 2 dt |g|.
 inline void solveWithSleepers(Particles& P, int nc, int nm, float vRest) {
   wakeDisturbed(P.manifolds, nm, P.realIndices, P.velPred, P.wakeScale * vRest, P.sleepState(),
                 P.numReal);
   wakeContactChange(P.numReal, P.sleepState(), P.sleepWakeLostContact);
   computeManifoldSleep(P.manifolds, nm, P.realIndices, P.asleep, P.manifoldSleep);
   computeContactSleep(P.contacts, nc, P.realIndices, P.asleep, P.contactSleep);
-  buildInvMassEff(P.numParticles, P.asleep, P.realIndices, P.invMass, P.invMassEff,
-                  P.sleepImmovableFrac);
-  Vf savedInvMass = P.invMass;
+  BodyInverses real{P.invMass, P.invInertia};
+  buildSleeperInverses(P.numParticles, P.asleep, P.realIndices, real,
+                       {P.invMassEff, P.invInertiaEff}, P.sleepImmovableFrac);
   P.invMass = P.invMassEff;
+  P.invInertia = P.invInertiaEff;
 
-  // The real inverse mass comes back for the commit and the next step, also after an exception.
-  const auto restoreInvMass = [&] {
-    // Hub copies may have grown the SoA inside the solve (ensureCapacity): keep the restored view
+  // The real inverses come back for the commit and the next step, also after an exception.
+  const auto restoreInverses = [&] {
+    // Hub copies may have grown the SoA inside the solve (ensureCapacity): keep the restored views
     // capacity-sized.
-    if (static_cast<int>(savedInvMass.extent(0)) < P.capacity)
-      Kokkos::resize(savedInvMass, P.capacity);
-    P.invMass = savedInvMass;
+    if (static_cast<int>(real.mass.extent(0)) < P.capacity) {
+      Kokkos::resize(real.mass, P.capacity);
+      Kokkos::resize(real.inertia, P.capacity);
+    }
+    P.invMass = real.mass;
+    P.invInertia = real.inertia;
   };
   try {
     demSolveContacts(P, nc, nm, P.numReal, P.realIndices, SoloSolveHooks{});
   } catch (...) {
-    restoreInvMass();
+    restoreInverses();
     throw;
   }
-  restoreInvMass();
+  restoreInverses();
   freezeAsleep(P.numReal, P.asleep, P.bodyState(), P.bodyPred());
   recordFrozenOverlap(P.contacts, nc, P.contactSleep, P.maxOverlap);
 }

@@ -63,9 +63,10 @@ def metrics(s, n):
     return z95, vz, nn, ov, float(p[:, 2].min()), float(s.compute_overlaps())
 
 
-def run(mode, steps, dt=0.01):
+def run(mode, steps, dt=0.01, immovable_frac=0.01):
     n = NX * NY * LAYERS
     s = make_sim(n)
+    s.set_sleeping(True, immovable_frac=immovable_frac)
     if mode == "column":
         s.set_positions(lattice(0.55))
         s.set_velocities(np.zeros((n, 3), np.float32))
@@ -100,8 +101,11 @@ _H_LATTICE = LAYERS * SPACING
 Z95_LO, Z95_HI = 0.9 * _H_CRYSTAL - R, _H_LATTICE
 
 
-def test_column_comes_to_rest():
-    z95, vz, nn, ov, zmin, deepest = run("column", steps=800)
+@pytest.mark.parametrize("immovable_frac", [0.01, 0.0])
+def test_column_comes_to_rest(immovable_frac):
+    """0.01 is the default. With 0, exactly immovable sleepers, the bed ended in NaN for as long as
+    only their inverse mass was scaled and not their inverse inertia."""
+    z95, vz, nn, ov, zmin, deepest = run("column", steps=800, immovable_frac=immovable_frac)
     assert vz < 0.02, "column still moving"
     assert 0.95 < nn < 1.10, "lattice crushed or blown apart"
     assert Z95_LO < z95 < Z95_HI, f"bed height {z95:.2f} outside ({Z95_LO:.1f}, {Z95_HI:.1f}): sink or fluff"

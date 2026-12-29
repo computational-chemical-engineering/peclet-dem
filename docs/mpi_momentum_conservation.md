@@ -742,7 +742,7 @@ Acceptance:
 
 ### WO-6: Docs, comments and CLAUDE.md
 Files: `docs/mpi.md`, `docs/solver_details.md` §10, `CLAUDE.md`, and the docstrings of
-`src/sim.hpp:811` and `src/dem_bindings.cpp` (`enable_mpi_step`: "sync_every: owner/ghost
+`src/sim.hpp:810` and `src/dem_bindings.cpp` (`enable_mpi_step`: "sync_every: owner/ghost
 reconciliation interval; conservation is exact at any value, larger = more lag, fewer messages").
 Use the text in §8. Hand the register text in §8.3 to the caller, who commits it in the umbrella.
 

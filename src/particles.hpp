@@ -325,16 +325,17 @@ struct Particles {
   Kokkos::View<long long*, CpMem> bodyWinner;
   Kokkos::View<std::uint64_t*, CpMem> bodyColorMask;  // per-body committed-colour bitmask
   // --- island sleeping / freezing (single-GPU statics path; see sleeping.hpp) ---
-  // Per-REAL-body asleep flag + low-motion counter; effective inverse mass for the solve (small for
-  // asleep bodies + their ghosts, swapped in for the solve; they are held again after it); the
-  // this-substep live contact count (contact-set-change wake) + the stored count. Per-manifold /
-  // per-contact "both endpoints asleep" masks exclude a frozen island from the colouring / sweeps /
-  // multilevel hierarchy (the ledger still carries their force network).
+  // Per-REAL-body asleep flag + low-motion counter; effective inverse mass and inertia for the
+  // solve (small for asleep bodies + their ghosts, swapped in for it; they are held again after);
+  // the this-substep live contact count (contact-set-change wake) + the stored count. Per-manifold
+  // / per-contact "both endpoints asleep" masks exclude a frozen island from the colouring / sweeps
+  // / multilevel hierarchy (the ledger still carries their force network).
   Kokkos::View<unsigned char*, CpMem> asleep;
   Kokkos::View<unsigned char*, CpMem> sleepCounter;
   Kokkos::View<int*, CpMem> sleepCurCount;
   Kokkos::View<int*, CpMem> sleepPrevCount;
   Kokkos::View<float*, CpMem> invMassEff;
+  V3 invInertiaEff;
   Kokkos::View<unsigned char*, CpMem> manifoldSleep;
   Kokkos::View<unsigned char*, CpMem> contactSleep;
   bool sleepingEnabled = true;  // set_sleeping(enabled=False) disables; default ON
@@ -346,13 +347,13 @@ struct Particles {
                     // impact's unloading/rebound completes before the network re-sleeps)
   // rule (b): wake on a LOST contact (support removed); set_sleeping(wake_on_lost_contact=)
   bool sleepWakeLostContact = false;
-  // Effective inverse-mass fraction of a sleeper for the solve (0 = exactly immovable). A small
-  // POSITIVE value keeps the sleeper very heavy but not infinitely rigid, so an awake body wedged
-  // at a frozen-pocket boundary can relieve against it instead of the PGS normal impulse diverging
-  // (trapped-between-two-rigid-constraints blow-up that a settling column reliably hit, ejected via
-  // the friction cone to NaN). The motion it gives the sleeper is not kept (freezeAsleep after the
-  // solve) and both-asleep interior manifolds are still fully excluded (the speed win). 0.01 =
-  // sleeper 100x a grain's mass. set_sleeping(immovable_frac=) overrides.
+  // Effective fraction of a sleeper's inverse mass and inertia for the solve (0 = exactly
+  // immovable). A small POSITIVE value keeps the sleeper very heavy but not infinitely rigid, so an
+  // awake body wedged at a frozen-pocket boundary can relieve against it instead of the PGS normal
+  // impulse diverging (trapped-between-two-rigid-constraints blow-up that a settling column
+  // reliably hit, ejected via the friction cone to NaN). The motion it gives the sleeper is not
+  // kept (freezeAsleep after the solve) and both-asleep interior manifolds are still fully excluded
+  // (the speed win). 0.01 = sleeper 100x a grain's mass. set_sleeping(immovable_frac=) overrides.
   float sleepImmovableFrac = 0.01f;
   bool extTorqueActive = false;  // set_external_torques until cleared: no sleeping, zeros included
   bool wallMoves = false;        // a wall has a surface velocity (set_wall_velocity): no sleeping
@@ -579,6 +580,7 @@ struct Particles {
     sleepCurCount = Kokkos::View<int*, CpMem>("sleepCurCount", cap);
     sleepPrevCount = Kokkos::View<int*, CpMem>("sleepPrevCount", cap);
     invMassEff = Kokkos::View<float*, CpMem>("invMassEff", cap);
+    invInertiaEff = V3("invInertiaEff", cap);
     manifoldSleep = Kokkos::View<unsigned char*, CpMem>("manifoldSleep", maxContacts);
     contactSleep = Kokkos::View<unsigned char*, CpMem>("contactSleep", maxContacts);
     impRefPos = Kokkos::View<float* [3], CpMem>("impRefPos", cap);
@@ -620,16 +622,8 @@ struct Particles {
     hertzDispMax = Kokkos::View<float, CpMem>("hertzDispMax");
     hertzE = Kokkos::View<float*, CpMem>("hertzE", 8);
     hertzNu = Kokkos::View<float*, CpMem>("hertzNu", 8);
-    {
-      auto he = Kokkos::create_mirror_view(hertzE);
-      auto hn = Kokkos::create_mirror_view(hertzNu);
-      for (int i = 0; i < 8; ++i) {
-        he(i) = 1.0e9f;
-        hn(i) = 0.25f;
-      }
-      Kokkos::deep_copy(hertzE, he);
-      Kokkos::deep_copy(hertzNu, hn);
-    }
+    Kokkos::deep_copy(hertzE, 1.0e9f);
+    Kokkos::deep_copy(hertzNu, 0.25f);
     prevLambdaT = Kokkos::View<float* [3], CpMem>("prevLambdaT", maxContacts);
     contactSlot = Kokkos::View<int*, CpMem>("contactSlot", maxContacts);
     prevLambda = Kokkos::View<float*, CpMem>("prevLambda", maxContacts);
@@ -718,9 +712,10 @@ struct Particles {
     // write. Found via peclet-examples/pall-ring-packing, where a 48-ring pour reported
     // "corrupted double-linked list" from inside step() -- mlGrp/mlMate (the multilevel
     // stabiliser's per-body group and mate arrays) and invMassEff (written for numParticles by
-    // buildInvMassEff) are the ones that bit. A cap-sized array that ensureCapacity does not
+    // buildSleeperInverses) are the ones that bit. A cap-sized array that ensureCapacity does not
     // resize is a latent heap corruption, full stop; there is no reason to keep any of them out.
     Kokkos::resize(invMassEff, newCap);
+    Kokkos::resize(invInertiaEff, newCap);
     Kokkos::resize(sleepCurCount, newCap);
     Kokkos::resize(sleepPrevCount, newCap);
     Kokkos::resize(bodyOrphan, newCap);
