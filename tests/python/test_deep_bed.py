@@ -61,10 +61,16 @@ def _bed(
 
 
 def _run(s, time, dt=DT):
-    s.step(round(time / dt))
-    pos = np.asarray(s.get_positions())[:, :3]
-    speed = np.linalg.norm(np.asarray(s.get_velocities()), axis=1).mean()
-    return s.compute_overlaps(), speed, np.quantile(pos[:, 2], 0.95)
+    """Deepest overlap, mean speed and height after `time`. The speed is the median of the last
+    three time units: in a bed at rest a few grains move now and then (up to 0.13 for a moment)."""
+    s.step(round((time - 2.0) / dt))
+    speeds = []
+    for _ in range(3):
+        speeds.append(np.linalg.norm(np.asarray(s.get_velocities()), axis=1).mean())
+        if len(speeds) < 3:
+            s.step(round(1.0 / dt))
+    height = np.quantile(np.asarray(s.get_positions())[:, 2], 0.95)
+    return s.compute_overlaps(), np.median(speeds), height
 
 
 @pytest.mark.parametrize("stabilization", ["onesided", "multilevel"])
