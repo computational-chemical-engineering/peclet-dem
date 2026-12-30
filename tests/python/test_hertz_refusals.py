@@ -89,9 +89,32 @@ def test_the_read_out_of_an_earlier_step_is_not_given():
             getattr(s, name)
     info = s.diagnostics.profiling_info()
     assert info["num_particles"] == 2 and info["num_contacts"] is None
-    s.compute_overlaps()  # fills two of the three
+    overlap = s.compute_overlaps()  # fills two of the three
     assert s.num_contacts >= 0 and s.max_overlap >= 0.0
+    info = s.diagnostics.profiling_info()  # raised here
+    assert info["num_contacts"] == s.num_contacts and info["max_overlap"] == pytest.approx(overlap)
+    assert info["num_manifolds"] is None
     with pytest.raises(RuntimeError, match="manifolds"):
         s.num_manifolds
     s.step(1)
     assert s.num_manifolds >= 0
+
+
+@pytest.mark.parametrize("name", [*REFUSED, "plane"])
+def test_a_refused_call_changes_nothing(name):
+    """The bed stays asleep, and the read-outs of the last impulse step stay readable."""
+    s = _pair()
+    s.set_solver_iterations(8, 8)
+    s.set_material_params(0.0, 0.0, 0.3)
+    s.set_dt(1.0e-3)
+    s.step(1500)
+    seen = s.num_contacts, s.num_manifolds, s.max_overlap, s.num_asleep
+    assert seen[0] == 2 and seen[3] == 2
+    if name == "plane":
+        s.add_plane((0.0, 0.0, -0.5), (0.0, 0.0, 1.0))
+    else:
+        REFUSED[name][0](s)
+    with pytest.raises(RuntimeError):
+        s.step_hertz(1)
+    assert (s.num_contacts, s.num_manifolds, s.max_overlap, s.num_asleep) == seen
+    assert s.diagnostics.profiling_info()["num_manifolds"] == seen[1]

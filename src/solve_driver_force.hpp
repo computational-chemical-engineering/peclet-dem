@@ -305,9 +305,6 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
                          const Hooks& hooks) {
   law.validate(P);
   refuseImpulseOnlySettings(P);
-  P.hertzWallHistory = true;
-  P.contactReadoutOld = P.manifoldReadoutOld = true;
-  wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);
   // Skin off the SMALLEST radius (globally under MPI: every rank must use the same skin, so the
@@ -327,6 +324,11 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
     throw std::runtime_error(
         "step_hertz: external forces and torques are not applied by this solver; use step, or "
         "clear_external_forces and clear_external_torques");
+  // Nothing refused: from here on the bodies move. A refused call leaves the bed asleep and the
+  // read-outs of the last impulse step in place.
+  P.hertzWallHistory = true;
+  P.contactReadoutOld = P.manifoldReadoutOld = true;
+  wakeAll(P);  // the force-based engine has no sleeping and moves every body
   bool rebuild = vote > 0.0f;
   const bool hasShapes = anyShellShape(P);
   static const bool profile = std::getenv("PECLET_DEM_HERTZ_PROFILE") != nullptr;

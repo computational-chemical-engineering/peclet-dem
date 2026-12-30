@@ -1024,6 +1024,7 @@ class Simulation : public ShapeRegistry {
                                "call compute_overlaps(), which measures both on the present state");
   }
   bool contactReadoutOld() const { return P_.contactReadoutOld; }
+  bool manifoldReadoutOld() const { return P_.manifoldReadoutOld; }
   int numContacts() {
     refuseOldReadout(P_.contactReadoutOld, "num_contacts");
     return readInt(P_.contactCount);

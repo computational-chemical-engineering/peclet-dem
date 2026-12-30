@@ -90,7 +90,7 @@ class Diagnostics:
 
     def profiling_info(self) -> dict:
         """
-        Dict of the particle / broad-phase pair / manifold counts and the last-step max overlap (the same four values the Simulation properties carry); after step_hertz, which does not produce them, the last three are None.
+        Dict of the particle / broad-phase pair / manifold counts and the last-step max overlap (the same four values the Simulation properties carry); after step_hertz, which does not produce them, the last three are None (after compute_overlaps() only num_manifolds).
         """
 
     @property
