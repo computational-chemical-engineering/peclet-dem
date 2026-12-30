@@ -125,3 +125,15 @@ def test_new_bodies_start_without_springs():
     old.step_hertz(STEPS)
     new.step_hertz(STEPS)
     assert np.array_equal(_state(old), _state(new))
+
+
+def test_a_sphere_in_a_corner_of_three_walls():
+    """Every wall within reach is seen, also with no more capacity than bodies."""
+    s = _simulation("sphere", 1)
+    for axis in range(3):
+        dem.build_wall_sdf(lambda p, axis=axis: p[:, axis], ((-1.0,) * 3, (3.0,) * 3),
+                           resolution=17).add_to(s, restitution=0.2, friction=0.0)
+    _place(s, [[0.51] * 3], [[0.0] * 3])
+    s.set_gravity((-1.0, -1.0, -1.0))
+    s.step_hertz(20000)
+    assert np.asarray(s.get_positions())[0] == pytest.approx([0.5] * 3, abs=0.01)

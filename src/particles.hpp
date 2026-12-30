@@ -611,7 +611,7 @@ struct Particles {
     mlGrp = Kokkos::View<int*, CpMem>("mlGrp", cap);
     mlMate = Kokkos::View<int*, CpMem>("mlMate", cap);
     hertzXiWall = Kokkos::View<float* [3], CpMem>("hertzXiWall", cap * kHertzMaxWalls);
-    hertzWallCand = Kokkos::View<int*, CpMem>("hertzWallCand", cap * 2);
+    hertzWallCand = Kokkos::View<int*, CpMem>("hertzWallCand", cap * kHertzMaxWalls);
     hertzSnWall = Kokkos::View<float*, CpMem>("hertzSnWall", cap * kHertzMaxWalls);
     hertzWallCandCount = Kokkos::View<int, CpMem>("hertzWallCandCount");
     hertzRefPos = Kokkos::View<float* [3], CpMem>("hertzRefPos", cap);
@@ -727,9 +727,9 @@ struct Particles {
     Kokkos::resize(mlMate, newCap);
     Kokkos::resize(impRefPos, newCap);
     Kokkos::resize(hertzRefPos, newCap);
-    Kokkos::resize(hertzWallCand, newCap);
-    Kokkos::resize(hertzSnWall, newCap);
-    Kokkos::resize(hertzXiWall, newCap);
+    Kokkos::resize(hertzWallCand, newCap * kHertzMaxWalls);
+    Kokkos::resize(hertzSnWall, newCap * kHertzMaxWalls);
+    Kokkos::resize(hertzXiWall, newCap * kHertzMaxWalls);
     capacity = newCap;
   }
 

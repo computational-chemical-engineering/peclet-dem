@@ -168,6 +168,14 @@ int main(int argc, char** argv) {
         if (!std::isfinite(v) || std::fabs(v) > 1e3f)
           ++bad;
       }
+    // Growing the particle arrays keeps room for every (particle, wall) slot of step_hertz.
+    P.ensureCapacity(capacity + 8);
+    const size_t slots = (size_t)(capacity + 8) * Particles::kHertzMaxWalls;
+    if (P.hertzXiWall.extent(0) < slots || P.hertzSnWall.extent(0) < slots ||
+        P.hertzWallCand.extent(0) < slots) {
+      std::fprintf(stderr, "FAIL: ensureCapacity leaves too few wall slots\n");
+      status = 1;
+    }
     if (bad) {
       std::fprintf(stderr, "FAIL: %d non-finite/diverged coords after %d steps\n", bad, nsteps);
       status = 1;
