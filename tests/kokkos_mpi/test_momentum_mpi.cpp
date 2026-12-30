@@ -1328,7 +1328,7 @@ static int runCluster(const Mode& md, int rank, int size) {
       fricGap += kg;
     }
     {
-      float o = sim.maxOverlap(), og = o;
+      float o = md.hertz ? sim.computeOverlaps() : sim.maxOverlap(), og = o;
       MPI_Allreduce(&o, &og, 1, MPI_FLOAT, MPI_MAX, MPI_COMM_WORLD);
       ovl = std::max(ovl, static_cast<double>(og));
     }
