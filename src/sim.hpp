@@ -671,11 +671,13 @@ class Simulation : public ShapeRegistry {
     setScales(std::vector<float>(static_cast<std::size_t>(P_.numReal), s));
   }
   // per-particle scales (growth target): flat [n]. scale starts at target (growth factor applies in
-  // step).
+  // step). Only this rank's own bodies: behind them `scale` holds the ghosts of step_hertz_mpi,
+  // which keep the size their owner gave them until the next gather; they have no target.
   void setScales(const std::vector<float>& s) {
     if (assignBodies(P_.targetScale, s))
       radiiChanged();
-    Kokkos::deep_copy(P_.scale, P_.targetScale);
+    const auto owned = Kokkos::pair<int, int>(0, P_.numReal);
+    Kokkos::deep_copy(Kokkos::subview(P_.scale, owned), Kokkos::subview(P_.targetScale, owned));
   }
   void setVelocities(const std::vector<float>& v) {
     auto vel = Kokkos::create_mirror_view(P_.vel);

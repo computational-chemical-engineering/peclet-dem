@@ -163,10 +163,15 @@ def _nothing(s, k):
     pass
 
 
+def _same_scales(s, k):
+    s.set_scales(np.ones(s.num_particles, np.float32))
+
+
 @skip_unless_mpi
 def test_a_bed_of_shapes_is_that_of_one_rank():
-    """64 bodies of three shapes settle, 700 steps in calls of 7. Between the calls: nothing, or a
-    boundary that moves to and fro. The numbering is that of the one-rank run, because a pair of shapes is not
+    """64 bodies of three shapes settle, 700 steps in calls of 7. Between the calls: nothing, a boundary
+    that moves to and fro, or set_scales with the scales they have (that gave NaN: it overwrote the
+    scales of the ghosts). The numbering is that of the one-rank run, because a pair of shapes is not
     symmetric in it (docs/solver_details.md section 9)."""
     comm = MPI.COMM_WORLD
     ax = 2.3 + 1.15 * np.arange(4)
@@ -181,7 +186,7 @@ def test_a_bed_of_shapes_is_that_of_one_rank():
     for _ in range(100):
         one.step_hertz(7)
     want = _gathered(MPI.COMM_SELF, one)
-    for between in (_nothing, _move_the_boundary):
+    for between in (_nothing, _move_the_boundary, _same_scales):
         s = _shapes(pos, np.array_split(np.arange(64), comm.size)[comm.rank], box)
         s.init_mpi(origin=(0.0, 0.0, 0.0), extent=(W, W, H), cells=(16, 16, 16),
                    periodic=(False, False, False))
