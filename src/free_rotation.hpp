@@ -68,8 +68,10 @@ KOKKOS_INLINE_FUNCTION Vec3d spinOf(const Quatd& q, const Vec3d& L, const Vec3d&
 /// its orientation: the moments differ by more than rounding (relative, so in any units) and no
 /// axis is locked by a zero.
 KOKKOS_INLINE_FUNCTION bool momentsDiffer(F3 invI) {
-  const float lo = Kokkos::fmin(invI.x, Kokkos::fmin(invI.y, invI.z));
-  const float hi = Kokkos::fmax(invI.x, Kokkos::fmax(invI.y, invI.z));
+  if (invI.x == invI.y && invI.y == invI.z)
+    return false;
+  const float lo = Kokkos::min(invI.x, Kokkos::min(invI.y, invI.z));
+  const float hi = Kokkos::max(invI.x, Kokkos::max(invI.y, invI.z));
   return lo > 0.0f && hi - lo > 1.0e-6f * hi;
 }
 

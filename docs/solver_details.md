@@ -511,7 +511,15 @@ $\Delta t$. For unequal principal moments (more than 1e-6 apart, relative) the a
 during that turn. `freeRotate` (`src/free_rotation.hpp`) splits it into turns about the body axes
 x, y, z, y, x (Dullweber, Leimkuhler, McLachlan 1997): second order, $L$ exact, energy error bounded.
 What is left is the rounding of the state, kept in single precision: over 100 turns 1e-5 of $L$
-(moments 1:2:3 and 1:1:10, 100 and 1000 steps per turn), over one impact at $t_c/500$ up to 2e-6.
+(moments 1:2:3 and 1:1:10, 100 and 1000 steps per turn), over one impact at $t_c/500$ up to 6e-6.
+
+**Choosing the time step.** $t_c$ is the duration of a contact.
+- For conservation a step below about $t_c/1000$ does not help. The state is in single precision, so the
+  error of the angular momentum then grows with the number of steps: up to 4e-5 in one impact at
+  $t_c/2000$ and 5e-5 at $t_c/4000$.
+- A flat contact, where many shell points touch at once, is damped too much in its first step, because the
+  stiffness that sets the damping is that of the step before. A cube that lands flat loses 0.5 % of its
+  impact speed there at $t_c/530$; the loss falls as $\Delta t^{1.2}$.
 
 History keys are global ids, so they survive halo rebuilds and
 ownership migration; the migration pack carries each particle's slice.
