@@ -226,6 +226,17 @@ KOKKOS_FORCEINLINE_FUNCTION void hertzWallEMu(int ma, const WallSdf& w, PairTabl
   }
 }
 
+/// The wall SDF's gradient at q by central differences at half a grid cell (unnormalized).
+KOKKOS_FORCEINLINE_FUNCTION F3 wallSdfGradient(F3 q, const WallSdf& w, GridView wallGrid) {
+  const float hx = 0.5f / w.grid.invSpacing.x;
+  return F3{(sampleWallSdf(F3{q.x + hx, q.y, q.z}, w, wallGrid) -
+             sampleWallSdf(F3{q.x - hx, q.y, q.z}, w, wallGrid)),
+            (sampleWallSdf(F3{q.x, q.y + hx, q.z}, w, wallGrid) -
+             sampleWallSdf(F3{q.x, q.y - hx, q.z}, w, wallGrid)),
+            (sampleWallSdf(F3{q.x, q.y, q.z + hx}, w, wallGrid) -
+             sampleWallSdf(F3{q.x, q.y, q.z - hx}, w, wallGrid))};
+}
+
 /// SDF-wall forces (per particle x wall). Gradient by central differences at half a grid cell.
 /// The wall's rigid surface velocity enters vrel; per-(particle, wall) history in xiWall.
 inline void hertzWallForces(Kokkos::View<const int*, CpMem> candSlots, int numCand,

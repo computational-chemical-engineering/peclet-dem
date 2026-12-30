@@ -148,13 +148,18 @@ predicted state every iteration.
 
 ### Grid walls
 
-The normal of a grid wall is the difference of its field over **one cell of the wall's grid**, in `step`
-and in `step_hertz` (`wallSdfGradient`). On a round wall of radius 10 d it is off by 0.01° for cells of
-0.5 d, 0.04° for 1 d and 0.11° for 2 d (d: grain diameter). Where two walls of ONE grid meet, the normal
-is a mixture near the plane that has equal distance to both: a sphere that rests on the floor near a side
-wall is pushed away from it while its center is closer than 0.8 d to the wall for cells of 0.25 d, 1.2 d
-for 0.5 d, 1.4 d for 1 d and 1.9 d for 2 d. Use cells of at most half a diameter, or add floor and side
-walls as separate walls, which have no such mixture.
+The two solvers take the normal of a grid wall in different ways (d: grain diameter):
+
+- `step`: the slope of the interpolated samples in the cell of the point (`wallGridGradient`; on a node plane
+  the mean of both sides, outside the stored box the direction to the box). Exact on flat walls. On a curved wall
+  it jumps from cell to cell: on a round wall of radius 10 d it is off by at most 1.1° for cells of 0.5 d, 2.6° for
+  1 d and 3.0° for 2 d.
+- `step_hertz`: the difference over one cell (`wallSdfGradient`), continuous: 0.01°, 0.04° and 0.11° there.
+
+Where two walls of ONE grid meet, the normal is a mixture near the plane that has equal distance to both.
+In `step` a sphere that rests on the floor near a side wall is pushed away from it while its center is
+closer than 0.9 d to the wall (cells of 0.5 to 2 d; 0.7 d for 0.25 d), in `step_hertz` up to about half a cell
+farther. Floor and side walls added as separate walls have no such mixture.
 
 ### Small grains in a large box
 
@@ -164,9 +169,9 @@ box; measured, everything else equal (`tests/python/test_far_from_origin.py` hol
 
 | | X = 100 d | 1000 d | 10 000 d |
 |---|---|---|---|
-| normal of a flat or round grid wall, cells of 0.5 d | exact to 0.02° | 0.02° | 0.02° |
+| normal of a grid wall in `step` against that at the origin, 10 µm to 1 m | 0.01° | 0.01° | 0.01° |
 | grains through a floor, `step`, 10 µm to 1 m | 0 | 0 | 0 |
-| `step`, 160 spheres at rest, time step 2e-3 s for d = 1, g = 10: rms speed / √(g d) | 8e-4 | 1e-2 | 7e-2 |
+| `step`, 160 spheres at rest, time step 2e-3 s for d = 1, g = 10: rms speed / √(g d) (at the origin up to 5e-3) | < 5e-3 | 1e-2 | 7e-2 |
 | the same bed, deepest overlap / d | < 1e-4 | 1e-4 | 2e-3 |
 | `step`, two spheres collide: change of the velocity after it, median | 1e-4 | 1e-3 | 2e-2 |
 | `step_hertz`, the same with v Δt = 1e-4 d | 7e-3 | 7e-2 | wrong |

@@ -88,9 +88,11 @@ judgement call in the moment.
   patch stiffness `hertzSnPair`) belongs to the contact: any new per-pair state goes through `hertzCommitHistory`,
   `hertzRebuildPairs` and `HertzPairEntry` too, so that `skin_frac` never changes a collision (`test_hertz_history*.py`).
 - **A difference step follows the coordinate it is added to, not the grain.** The normal of a grid wall is
-  the difference over one cell of the wall's grid, one function for both solvers (`wallSdfGradient`): a step of
-  1e-4 of a grain vanished in the rounding of a world coordinate and grains fell through floors far from the
-  origin. In the body's own frame (`sdfGradShape`) the grain's size is right. Gate: `test_far_from_origin.py`;
+  in `step` the slope of the interpolated samples in the cell (`wallGridGradient`, no difference step), in
+  `step_hertz` the difference over one cell of the wall's grid (`wallSdfGradient`): a step of 1e-4 of a grain
+  vanished in the rounding of a world coordinate and grains fell through floors far from the origin. The
+  difference over a cell in `step` too was tried: it widens the mixed normal in corners of one wall grid. In the body's own frame (`sdfGradShape`) the grain's size is right. Gates: `test_far_from_origin.py`,
+  `test_wall_gradient`;
   what single precision itself allows: `docs/solver_details.md` §2, "Small grains in a large box".
 - **Both solvers turn bodies with unequal moments by a symmetric splitting** (`src/free_rotation.hpp`), not by
   the explicit term w x I w: that one is first order and feeds energy without limit (moments 1:2:3, 100 turns
@@ -113,12 +115,12 @@ cmake -S . -B build_dev -DCMAKE_PREFIX_PATH="$PWD/../extern/install/host-openmp"
       -DPECLET_DEM_BUILD_TESTS=ON -DPECLET_DEM_MPI=ON -DMPIEXEC_EXECUTABLE=/usr/bin/mpirun
 cmake --build build_dev -j8
 OMP_NUM_THREADS=2 OMP_PROC_BIND=false PYTHONPATH=<core-python-build> \
-    ctest --test-dir build_dev --output-on-failure -j1        # 319 tests (13 without PECLET_DEM_MPI)
+    ctest --test-dir build_dev --output-on-failure -j1        # 326 tests (19 without PECLET_DEM_MPI)
 ```
 
 | suite | what | ctests |
 |---|---|---|
-| `tests/kokkos` | kernel unit tests vs serial references (contact preprocessing, narrow-phase, velocity/position/friction solves, integration, periodicity, thermostat) | 8 |
+| `tests/kokkos` | kernel unit tests vs serial references (contact preprocessing, narrow-phase, normal of a grid wall, velocity/position/friction solves, integration, periodicity, thermostat) | 14 |
 | `tests/arborx` | ArborX broad-phase vs an O(N^2) oracle + the full single-rank pipeline + tube/box detection + masses after an exception in the solve | 4 |
 | `tests/kokkos_mpi` (needs `PECLET_DEM_MPI`) | distributed step (XPBD + Hertz engines, closed + periodic, mid-run rebalance) / migration / rebalance vs single-rank, and the collective schedule under rank-divergent layouts (`halo_schedule_*`: one-sided halo, divergent Verlet-skin rebuild, skin reuse across a reordering migration or with empty ranks; a hang = TIMEOUT 120 s) and the ghost band (`ghost_band_*`: a cross-face pair just inside the contact reach vs `MPI_COMM_SELF`), np=1,2,4, and `migrate_to_weights(w, align)` vs flow's aligned partition (`align_*`, np=1,2,4,8); label `mpi` | 55 |
 | `tests/python` | `python_tests` = `pytest tests/python` on the module in the build tree: Hertz + non-spherical Hertz, cone friction (Walton), pair materials, coloured GS (binary exactness, conservation, Enskog cooling, colouring invariant), statics battery, bounce, restitution, SDF particles, hollow-cylinder overlap, growth packing, rotating drum, periodic wrap symmetry; label `python` | 1 |

@@ -163,19 +163,69 @@ KOKKOS_INLINE_FUNCTION float sampleWallSdf(F3 p, const WallSdf& w, GridView grid
   return peclet::core::geom::sampleGrid(toCoreVec(p), w.grid, grid);
 }
 
-/// The gradient of a grid wall's SDF at world point `q`, times one grid cell (callers normalise):
-/// the difference over one cell along x, along every axis. The step follows the WALL, not the
-/// grain: a world coordinate is rounded to 6e-8 of its size, and a step of 1e-4 of a grain is below
-/// that for small grains far from the origin (docs/solver_details.md, "Small grains in a large
-/// box").
-KOKKOS_FORCEINLINE_FUNCTION F3 wallSdfGradient(F3 q, const WallSdf& w, GridView wallGrid) {
-  const float hx = 0.5f / w.grid.invSpacing.x;
-  return F3{(sampleWallSdf(F3{q.x + hx, q.y, q.z}, w, wallGrid) -
-             sampleWallSdf(F3{q.x - hx, q.y, q.z}, w, wallGrid)),
-            (sampleWallSdf(F3{q.x, q.y + hx, q.z}, w, wallGrid) -
-             sampleWallSdf(F3{q.x, q.y - hx, q.z}, w, wallGrid)),
-            (sampleWallSdf(F3{q.x, q.y, q.z + hx}, w, wallGrid) -
-             sampleWallSdf(F3{q.x, q.y, q.z - hx}, w, wallGrid))};
+/// Where a point lies in a wall's sample lattice, per axis.
+struct WallCell {
+  int node[3];    // the node below the point, clamped into the lattice
+  float frac[3];  // the point's distance to it in cells, [0, 1)
+  float out[3];   // how far the point is outside the stored box (world units, signed)
+};
+
+KOKKOS_INLINE_FUNCTION WallCell wallCell(F3 q, const peclet::core::geom::GridDesc<float>& g) {
+  const float f[3] = {(q.x - g.origin.x) * g.invSpacing.x, (q.y - g.origin.y) * g.invSpacing.y,
+                      (q.z - g.origin.z) * g.invSpacing.z};
+  const float inv[3] = {g.invSpacing.x, g.invSpacing.y, g.invSpacing.z};
+  const int n[3] = {g.nx, g.ny, g.nz};
+  WallCell c{};
+  for (int a = 0; a < 3; ++a) {
+    const float in = Kokkos::fmin(Kokkos::fmax(f[a], 0.0f), float(n[a] - 1));
+    c.node[a] = static_cast<int>(in);
+    c.frac[a] = in - c.node[a];
+    c.out[a] = f[a] == in ? 0.0f : (f[a] - in) / inv[a];
+  }
+  return c;
+}
+
+/// The wall's interpolated samples at the cell's point, with that point moved to node `k` of
+/// `axis`.
+KOKKOS_INLINE_FUNCTION float wallPlaneValue(const WallCell& c, int axis, int k,
+                                            const peclet::core::geom::GridDesc<float>& g,
+                                            GridView grid) {
+  const long stride[3] = {1, g.nx, static_cast<long>(g.nx) * g.ny};
+  const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+  const float tu = c.frac[u], tv = c.frac[v];
+  const long at = g.offset + k * stride[axis] + c.node[u] * stride[u] + c.node[v] * stride[v];
+  const long du = tu > 0.0f ? stride[u] : 0, dv = tv > 0.0f ? stride[v] : 0;
+  return (grid(at) * (1.0f - tu) + grid(at + du) * tu) * (1.0f - tv) +
+         (grid(at + dv) * (1.0f - tu) + grid(at + dv + du) * tu) * tv;
+}
+
+/// Gradient of a grid wall's SDF at world point `q`: the slope of the trilinear interpolant in the
+/// cell of `q`, from its eight samples; outside the stored box, that of the kContainer extension.
+/// Exactly on a node plane, where the slope jumps, the mean of the two sides. This is the limit of
+/// a central difference of sampleWallSdf, without a difference step: a step of 1e-4 of a grain is
+/// lost in the rounding of a world coordinate far from the origin (docs/solver_details.md, "Small
+/// grains in a large box"), and here that rounding only shifts the point inside its cell.
+KOKKOS_INLINE_FUNCTION F3 wallGridGradient(F3 q, const WallSdf& w, GridView grid) {
+  const float inv[3] = {w.grid.invSpacing.x, w.grid.invSpacing.y, w.grid.invSpacing.z};
+  const int last[3] = {w.grid.nx - 1, w.grid.ny - 1, w.grid.nz - 1};
+  const WallCell c = wallCell(q, w.grid);
+  const float gone = len3(F3{c.out[0], c.out[1], c.out[2]});
+  float g[3];
+  for (int a = 0; a < 3; ++a) {
+    if (c.out[a] != 0.0f) {
+      g[a] = -c.out[a] / gone;
+      continue;
+    }
+    const bool onNode = c.frac[a] == 0.0f;
+    const int lo = (onNode && c.node[a] > 0) ? c.node[a] - 1 : c.node[a];
+    const int hi = c.node[a] < last[a] ? c.node[a] + 1 : c.node[a];
+    g[a] = (wallPlaneValue(c, a, hi, w.grid, grid) - wallPlaneValue(c, a, lo, w.grid, grid)) *
+           inv[a] / float(hi - lo);
+    // On a face of the box one side is the extension: slope 1 towards the box.
+    if (onNode && hi - lo == 1)
+      g[a] = 0.5f * (g[a] + (gone > 0.0f ? 0.0f : lo == c.node[a] ? 1.0f : -1.0f));
+  }
+  return F3{g[0], g[1], g[2]};
 }
 
 /// Canonical-space SDF of a shape: analytic dispatch, or a trilinear grid sample for an imported
@@ -475,7 +525,8 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
             // Outward SDF gradient = push-out normal (wall -> void). ANALYTIC for a tree wall
             // (evalTreeGrad; walls are CSG containers whose EDGES are exactly where the old
             // central difference smeared the normal -- the deliberate numerics change of this
-            // commit, mirroring Layer 1's exact particle normals). Grid walls keep the FD.
+            // commit, mirroring Layer 1's exact particle normals). For a grid wall: the slope of
+            // the interpolated samples.
             F3 n;
             if (w.shapeRoot >= 0) {
               peclet::core::Vec3<float> gt;
@@ -486,7 +537,7 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
                   peclet::core::geom::PoolPtr<float>{nullptr}, gt);
               n = F3{w.sign * gt.x, w.sign * gt.y, w.sign * gt.z};
             } else {
-              n = scale3(wallSdfGradient(pw, w, wallGrid), w.grid.invSpacing.x);
+              n = wallGridGradient(pw, w, wallGrid);
             }
             const float ln = len3(n);
             n = (ln > 1e-9f) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
