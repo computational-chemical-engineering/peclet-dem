@@ -1,10 +1,11 @@
 // Correctness of the Kokkos time-integration kernels (integration.cu port) against a host
-// replication. Runs the per-step sequence: predict velocity (gravity + external force + gyroscopic
-// + external torque) -> inject delta
-// velocities -> apply velocity deltas -> re-integrate (persist v, trapezoidal x, quat integrate) ->
-// inject delta positions + contact counts -> Jacobi count-averaged apply -> final commit (periodic
-// wrap). Element-wise kernels are deterministic, so device must match host within float tol;
-// integer constraint counts match exactly. Runs on whatever backend Kokkos was built for.
+// replication. Runs the per-step sequence: predict velocity (gravity + external force + external
+// torque; the explicit gyroscopic term for equal moments, where it is rounding) -> inject delta
+// velocities -> apply velocity deltas -> re-integrate (persist v, trapezoidal x, quat integrate, or
+// the free rotation of a body with unequal moments, tests/python/test_free_rotation.py) -> inject
+// delta positions + contact counts -> Jacobi count-averaged apply -> final commit (periodic wrap).
+// Element-wise kernels are deterministic, so device must match host within float tol; integer
+// constraint counts match exactly. Runs on whatever backend Kokkos was built for.
 #include <cmath>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
@@ -33,7 +34,7 @@ int main(int argc, char** argv) {
     std::vector<float> vx(N), vy(N), vz(N), ax(N), ay(N), az(N), iix(N), iiy(N), iiz(N);
     std::vector<float> dvx(N), dvy(N), dvz(N), dax(N), day(N), daz(N), dpx(N), dpy(N), dpz(N);
     // Non-zero external force AND torque (the CFD-DEM coupling buffers): both enter the predictor,
-    // the torque through Euler's equation in the body frame beside the gyroscopic term.
+    // the torque through the inverse inertia in the body frame. Every third body has equal moments.
     std::vector<float> efx(N), efy(N), efz(N), etx(N), ety(N), etz(N);
     std::vector<int> cnt(N);
     for (int i = 0; i < N; ++i) {
@@ -56,6 +57,8 @@ int main(int argc, char** argv) {
       iix[i] = up(rng);
       iiy[i] = up(rng);
       iiz[i] = up(rng);
+      if (i % 3 == 0)
+        iiy[i] = iiz[i] = iix[i];
       dvx[i] = uf(rng) * 0.1f;
       dvy[i] = uf(rng) * 0.1f;
       dvz[i] = uf(rng) * 0.1f;
@@ -152,8 +155,12 @@ int main(int argc, char** argv) {
       Kokkos::deep_copy(deltaAngVel, g);
     }
     applyVelocityDeltas(N, velPred, angVelPred, deltaVel, deltaAngVel);
-    const BodyState bodies{
-        .pos = pos, .vel = vel, .quat = quat, .angVel = angVel, .invMass = invMass};
+    const BodyState bodies{.pos = pos,
+                           .vel = vel,
+                           .quat = quat,
+                           .angVel = angVel,
+                           .invMass = invMass,
+                           .invInertia = invI};
     const BodyPred pred{
         .posPred = posPred, .velPred = velPred, .quatPred = quatPred, .angVelPred = angVelPred};
     applyVelocityAndPredictPosition(N, bodies, pred, dt);
@@ -218,7 +225,12 @@ int main(int argc, char** argv) {
       F3 wpred{ax[i], ay[i], az[i]};
       F3 invI3{iix[i], iiy[i], iiz[i]};
       F4 q{qx[i], qy[i], qz[i], qw[i]};
-      if (invM > 0 && (invI3.x > 0 || invI3.y > 0 || invI3.z > 0)) {
+      const bool top = momentsDiffer(invI3);
+      if (top) {
+        const F3 tb = invRotateVector(q, F3{etx[i], ety[i], etz[i]});
+        wpred = add3(
+            wpred, scale3(rotateVector(q, F3{invI3.x * tb.x, invI3.y * tb.y, invI3.z * tb.z}), dt));
+      } else if (invM > 0 && (invI3.x > 0 || invI3.y > 0 || invI3.z > 0)) {
         F3 wb = invRotateVector(q, F3{ax[i], ay[i], az[i]});
         F3 Ib{invI3.x > 1e-9f ? 1.f / invI3.x : 0.f, invI3.y > 1e-9f ? 1.f / invI3.y : 0.f,
               invI3.z > 1e-9f ? 1.f / invI3.z : 0.f};
@@ -241,7 +253,9 @@ int main(int argc, char** argv) {
         x = add3(x, scale3(add3(vStart, vFinal), 0.5f * dt));
       F3 omega = wP;  // angVelPred after deltas
       F4 qp = q;
-      if (invM > 0) {
+      if (top) {
+        freeRotate(qp, omega, invI3, dt);
+      } else if (invM > 0) {
         qp.x += 0.5f * dt * (omega.x * q.w + omega.y * q.z - omega.z * q.y);
         qp.y += 0.5f * dt * (omega.y * q.w + omega.z * q.x - omega.x * q.z);
         qp.z += 0.5f * dt * (omega.z * q.w + omega.x * q.y - omega.y * q.x);

@@ -589,11 +589,10 @@ NB_MODULE(_dem, m) {
           },
           nb::arg("torques"),
           "Set the per-particle external TORQUE in the WORLD frame from an (N, 3) array (the "
-          "resolved-CFD-DEM hydrodynamic torque, a magnetic couple, ...). Applied each step in the "
-          "angular predictor as Euler's equation in the body frame, dw = invI*(tau_body - w x I "
-          "w)*dt, alongside the gyroscopic term that is already there; persists until re-set or "
+          "resolved-CFD-DEM hydrodynamic torque, a magnetic couple, ...). Applied each step as in "
+          "Euler's equation, I dw/dt = tau - w x (I w); persists until re-set or "
           "cleared. Only bodies with a finite inertia respond -- a torque on a body whose "
-          "invInertia is zero is inert, exactly as the gyroscopic term is. There is no sleeping "
+          "invInertia is zero is inert. There is no sleeping "
           "from this call until clear_external_torques, and particles asleep wake.")
       .def("clear_external_torques", &Simulation::clearExternalTorques,
            "Zero all per-particle external torques (and re-enable island sleeping).")

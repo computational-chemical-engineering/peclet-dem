@@ -25,7 +25,7 @@ default time step.
 
 ```text
 growth ramp                    updateGrowthScales           (growth_rate > 0)
-predict                        predictVelocity              gravity + gyroscopic + ext. force/torque
+predict                        predictVelocity              gravity + ext. force/torque
 freeze sleepers                beginSleepStep, freezeAsleep (sleeping, |g| > 0, no ext. drive)
 ghosts                         generateGhosts               periodic band = 2 R_max + margin
 broad phase                    findCollisionsArborX / ...Verlet   ArborX BVH over real + ghost
@@ -47,9 +47,8 @@ removal only, no gravity, no velocity update, and it is the one stepper that doe
 From state $\mathbf{x}_n, \mathbf{v}_n$ and step $\Delta t$:
 
 1. $\mathbf{v}_{pred} = \mathbf{v}_n + (\mathbf{g} + m^{-1}\mathbf{F}_{ext})\,\Delta t$
-2. angular prediction including the gyroscopic term (Euler's equations in the body frame,
-   $\dot{\boldsymbol\omega}_b = -\mathbf{I}^{-1}(\boldsymbol\omega_b \times \mathbf{I}\boldsymbol\omega_b)$),
-   rotated back to world
+2. $\boldsymbol\omega_{pred} = \boldsymbol\omega_n + \mathbf{I}^{-1}\boldsymbol\tau_{ext}\,\Delta t$; the
+   precession of a body with unequal moments comes with the orientation, after the solve (§9, `freeRotate`)
 3. $\mathbf{x}_{pred} = \mathbf{x}_n + \mathbf{v}_{pred}\,\Delta t$, with
    $\mathbf{q}_{pred} = \mathbf{q}_n$ (the quaternion is integrated later, from the *solved*
    angular velocity)
@@ -339,7 +338,8 @@ The solved velocity is **persisted as the new state** and used to re-predict the
 
 1. $\mathbf{v}_{n+1} = \mathbf{v}_{pred}^{solved}$ (into both `vel` and `velPred`)
 2. $\mathbf{x}_{pred} = \mathbf{x}_n + \tfrac12(\mathbf{v}_n + \mathbf{v}_{n+1})\Delta t$
-3. the quaternion is advanced from the *solved* angular velocity and renormalised
+3. the quaternion is advanced from the *solved* angular velocity and renormalised; a body with unequal
+   moments turns freely for $\Delta t$ (`freeRotate`, §9), which changes its angular velocity too
 
 So the contact-resolved velocity does feed the position state.
 

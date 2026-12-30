@@ -1,13 +1,15 @@
 """A free body whose principal moments of inertia differ: Euler's top.
 
 Its angular momentum and its energy are constant and its angular velocity follows Jacobi's elliptic
-functions. `step_hertz` once kept the angular velocity instead: 14 % of the angular momentum in 0.8 turn.
+functions. `step_hertz` once kept the angular velocity instead: 14 % of the angular momentum in 0.8
+turn. `step` had an explicit gyroscopic term, which gave the body energy: it blew up within 100 turns.
 """
 import numpy as np
 import pytest
 
 from peclet import dem
 
+ENGINES = ["step_hertz", "step"]
 MOMENTS = [(1.0, 2.0, 3.0), (1.0, 1.0, 10.0)]
 SPIN = np.array([0.6, 0.0, 0.8])  # body frame, turns per time unit times 2 pi
 
@@ -25,7 +27,7 @@ def _rotate(q, v):
 class Top:
     """Four copies of one free body, each from another orientation."""
 
-    def __init__(self, moments, shape="box", size=1.0):
+    def __init__(self, moments, engine="step_hertz", shape="box", size=1.0):
         q = np.random.default_rng(3).normal(size=(4, 4))
         q /= np.linalg.norm(q, axis=1)[:, None]
         self.I = np.array(moments)
@@ -38,7 +40,8 @@ class Top:
         s.set_quaternions(_f32(q))
         s.set_inv_inertia(_f32(np.tile(1.0 / (self.I * self.unit), (4, 1))))
         s.set_angular_velocities(_f32(2.0 * np.pi * _rotate(q, np.tile(SPIN, (4, 1)))))
-        self.s = s
+        s.set_solver_iterations(1, 1)
+        self.s, self.advance = s, getattr(s, engine)
         self.L0, self.E0 = self.invariants()
 
     def spin(self):
@@ -91,17 +94,18 @@ def _turn(top, turns, per_turn, record=False):
     calls = round(turns * per_turn) if record else 40
     worst = np.zeros(2)
     for _ in range(calls):
-        top.s.step_hertz(round(turns * per_turn) // calls)
+        top.advance(round(turns * per_turn) // calls)
         worst = np.maximum(worst, top.errors())
     return worst
 
 
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("moments,per_turn", [(MOMENTS[0], 200), (MOMENTS[1], 1000)])
-def test_the_angular_velocity_is_euler_s(moments, per_turn):
+def test_the_angular_velocity_is_euler_s(moments, per_turn, engine):
     """After two turns, at a time step and at half of it."""
     off = []
     for n in (per_turn, 2 * per_turn):
-        top = Top(moments)
+        top = Top(moments, engine)
         _turn(top, 2, n)
         want = _euler(top.I, 2.0 * np.pi * SPIN, 2.0)
         off.append(np.linalg.norm(top.spin()[0] - want, axis=1).max() / (2.0 * np.pi))
@@ -109,24 +113,28 @@ def test_the_angular_velocity_is_euler_s(moments, per_turn):
     assert off[1] < 2.0e-3 and off[0] > 3.5 * off[1]
 
 
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("moments,per_turn,energy", [
     ((1.0, 2.0, 3.0), 100, 1.0e-4), ((1.0, 2.0, 3.0), 1000, 1.0e-4),
     ((1.0, 1.0, 10.0), 100, 5.0e-3), ((1.0, 1.0, 10.0), 1000, 1.0e-4)])  # its axis precesses fast
-def test_a_hundred_turns(moments, per_turn, energy):
-    dL, dE = _turn(Top(moments), 100, per_turn)
+def test_a_hundred_turns(moments, per_turn, energy, engine):
+    turns = 10 if (engine, per_turn) == ("step", 1000) else 100  # the slow one
+    dL, dE = _turn(Top(moments, engine), turns, per_turn)
     print(f"{moments}, {per_turn} steps per turn: angular momentum {dL:.1e}, energy {dE:.1e}")
     assert dL < 1.0e-4 and dE < energy
 
 
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("moments,coarse", [(MOMENTS[0], 20), (MOMENTS[1], 120)])
-def test_the_method_is_of_second_order(moments, coarse):
+def test_the_method_is_of_second_order(moments, coarse, engine):
     """Half the time step, a quarter of the energy error."""
-    e = [_turn(Top(moments), 4, n, record=True)[1] for n in (coarse, 2 * coarse, 4 * coarse)]
+    e = [_turn(Top(moments, engine), 4, n, record=True)[1] for n in (coarse, 2 * coarse, 4 * coarse)]
     print(f"{moments}: energy error {e[0]:.2e}, {e[1]:.2e}, {e[2]:.2e}")
     assert 3.5 < e[0] / e[1] < 4.5 and 3.5 < e[1] / e[2] < 4.5
 
 
-def test_moments_differ_in_any_unit():
+@pytest.mark.parametrize("engine", ENGINES)
+def test_moments_differ_in_any_unit(engine):
     """A grain of a tenth of a millimetre in SI units, and one without a point shell."""
-    assert _turn(Top((1.0, 2.0, 3.0), size=1.0e-7), 1, 200)[0] < 1.0e-5
-    assert _turn(Top((1.0, 2.0, 3.0), shape="sphere"), 1, 200)[0] < 1.0e-5
+    assert _turn(Top((1.0, 2.0, 3.0), engine, size=1.0e-7), 1, 200)[0] < 1.0e-5
+    assert _turn(Top((1.0, 2.0, 3.0), engine, shape="sphere"), 1, 200)[0] < 1.0e-5

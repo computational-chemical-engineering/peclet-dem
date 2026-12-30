@@ -2,7 +2,7 @@
 /// @brief dem — portable (Kokkos) time integration kernels (integration.cu).
 ///
 /// The per-particle element-wise steps of the XPBD step over the particle SoA Views: velocity
-/// predict (gravity + gyroscopic Euler term), re-integration (apply velocity deltas, trapezoidal
+/// predict (gravity + external loads), re-integration (apply velocity deltas, trapezoidal
 /// position predict, quaternion integrate+normalize), iterative delta apply, Jacobi count-averaged
 /// update, final commit with periodic wrap, contact-count pre-pass, and growth-scale update.
 /// Faithful copies of the CUDA kernels. Ghost generation and the thermostat are separate units.
@@ -13,6 +13,7 @@
 
 #include "contact_preprocessing.hpp"  // ContactC, CpExec/CpMem
 #include "dem_portable.hpp"
+#include "free_rotation.hpp"
 
 namespace peclet::dem {
 
@@ -40,7 +41,29 @@ KOKKOS_INLINE_FUNCTION void st4(const V4& v, int i, F4 a) {
 }
 }  // namespace detail
 
-/// Predict velocity (gravity + gyroscopic precession), speculative position, and clear all deltas.
+/// The angular velocity (world frame) of a body at orientation q after the torque (world frame)
+/// acted for dt. The precession of a body with unequal moments follows after the solve, in the free
+/// rotation of applyVelocityAndPredictPosition; one with a locked axis has it here, explicitly.
+KOKKOS_INLINE_FUNCTION F3 spinAfterTorque(F4 q, F3 w, F3 invI, F3 torque, float dt) {
+  // The external torque arrives in the WORLD frame and is rotated in, as the angular velocity is.
+  const F3 tb = invRotateVector(q, torque);
+  if (momentsDiffer(invI))
+    return add3(w, scale3(rotateVector(q, F3{invI.x * tb.x, invI.y * tb.y, invI.z * tb.z}), dt));
+  if (invI.x <= 0.0f && invI.y <= 0.0f && invI.z <= 0.0f)
+    return w;
+  const F3 wb = invRotateVector(q, w);
+  const F3 Ib{(invI.x > 0.0f) ? 1.0f / invI.x : 0.0f, (invI.y > 0.0f) ? 1.0f / invI.y : 0.0f,
+              (invI.z > 0.0f) ? 1.0f / invI.z : 0.0f};
+  const F3 Lb{Ib.x * wb.x, Ib.y * wb.y, Ib.z * wb.z};
+  // Euler's equations in the body (principal) frame:
+  //   I dw/dt = tau_body - w x (I w)   =>   dw = invI (tau_body - w x I w) dt.
+  const F3 wxL = cross3v(wb, Lb);
+  const F3 alpha{invI.x * (tb.x - wxL.x), invI.y * (tb.y - wxL.y), invI.z * (tb.z - wxL.z)};
+  return rotateVector(q, add3(wb, scale3(alpha, dt)));
+}
+
+/// Predict velocity (gravity, external force and torque), speculative position, and clear all
+/// deltas.
 /// Reads `bodies` (pos, invMass, vel, quat, angVel, invInertia), writes `pred` and clears `delta`.
 inline void predictVelocity(int n, const BodyState& bodies, const BodyPred& pred,
                             const BodyDelta& delta, F3 gravity, float dt, V3 extForce,
@@ -69,27 +92,9 @@ inline void predictVelocity(int n, const BodyState& bodies, const BodyPred& pred
         detail::st3(velPred, i, v);
 
         F3 wpred = ldF3(angVel, i);
-        if (invM > 0.0f) {
-          const F3 invI = ldF3(invInertia, i);
-          if (invI.x > 0.0f || invI.y > 0.0f || invI.z > 0.0f) {
-            const F4 q = ldF4(quat, i);
-            F3 wb = invRotateVector(q, ldF3(angVel, i));
-            const F3 Ib{(invI.x > 0.0f) ? 1.0f / invI.x : 0.0f,
-                        (invI.y > 0.0f) ? 1.0f / invI.y : 0.0f,
-                        (invI.z > 0.0f) ? 1.0f / invI.z : 0.0f};
-            const F3 Lb{Ib.x * wb.x, Ib.y * wb.y, Ib.z * wb.z};
-            const F3 wxL = cross3v(wb, Lb);
-            // Euler's equations in the body (principal) frame:
-            //   I dw/dt = tau_body - w x (I w)   =>   dw = invI (tau_body - w x I w) dt.
-            // The external torque arrives in the WORLD frame and is rotated in here, the same
-            // way the angular velocity above is.
-            const F3 tb = invRotateVector(q, ldF3(extTorque, i));
-            const F3 alpha{invI.x * (tb.x - wxL.x), invI.y * (tb.y - wxL.y),
-                           invI.z * (tb.z - wxL.z)};
-            wb = add3(wb, scale3(alpha, dt));
-            wpred = rotateVector(q, wb);
-          }
-        }
+        if (invM > 0.0f)
+          wpred =
+              spinAfterTorque(ldF4(quat, i), wpred, ldF3(invInertia, i), ldF3(extTorque, i), dt);
         detail::st3(angVelPred, i, wpred);
 
         F3 x = ldF3(pos, i);
@@ -122,11 +127,27 @@ inline void applyVelocityDeltas(int n, V3 velPred, V3 angVelPred, V3 deltaVel, V
   space.fence();
 }
 
-/// Re-integration: persist solved velocity, trapezoidal position predict, quaternion integrate.
-/// Reads and updates `bodies` (pos, invMass, vel, quat, angVel) and `pred` (all four).
+/// The orientation q turned at the angular velocity w (world frame) for a time dt, explicitly.
+KOKKOS_INLINE_FUNCTION F4 predictedQuat(F4 q, F3 omega, float dt) {
+  F4 qp = q;
+  qp.x += 0.5f * dt * (omega.x * q.w + omega.y * q.z - omega.z * q.y);
+  qp.y += 0.5f * dt * (omega.y * q.w + omega.z * q.x - omega.x * q.z);
+  qp.z += 0.5f * dt * (omega.z * q.w + omega.x * q.y - omega.y * q.x);
+  qp.w += 0.5f * dt * (-omega.x * q.x - omega.y * q.y - omega.z * q.z);
+  const float len = Kokkos::sqrt(qp.x * qp.x + qp.y * qp.y + qp.z * qp.z + qp.w * qp.w);
+  if (len <= 1e-9f)
+    return qp;
+  const float s = 1.0f / len;
+  return F4{qp.x * s, qp.y * s, qp.z * s, qp.w * s};
+}
+
+/// Re-integration: persist solved velocity, trapezoidal position predict, quaternion integrate; a
+/// body with unequal moments turns freely (freeRotate), which changes its angular velocity too.
+/// Reads and updates `bodies` (pos, invMass, invInertia, vel, quat, angVel) and `pred` (all four).
 inline void applyVelocityAndPredictPosition(int n, const BodyState& bodies, const BodyPred& pred,
                                             float dt) {
-  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel;
+  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel,
+           invInertia = bodies.invInertia;
   const Vf invMass = bodies.invMass;
   const V4 quat = bodies.quat;
   const V3 velPred = pred.velPred, angVelPred = pred.angVelPred, posPred = pred.posPred;
@@ -146,22 +167,17 @@ inline void applyVelocityAndPredictPosition(int n, const BodyState& bodies, cons
           x = add3(x, scale3(add3(vStart, vFinal), 0.5f * dt));
         detail::st3(posPred, i, x);
 
-        const F4 q = ldF4(quat, i);
-        const F3 omega = ldF3(angVelPred, i);
-        detail::st3(angVel, i, omega);
-        F4 qp = q;
+        F4 q = ldF4(quat, i);
+        F3 omega = ldF3(angVelPred, i);
         if (invM > 0.0f) {
-          qp.x += 0.5f * dt * (omega.x * q.w + omega.y * q.z - omega.z * q.y);
-          qp.y += 0.5f * dt * (omega.y * q.w + omega.z * q.x - omega.x * q.z);
-          qp.z += 0.5f * dt * (omega.z * q.w + omega.x * q.y - omega.y * q.x);
-          qp.w += 0.5f * dt * (-omega.x * q.x - omega.y * q.y - omega.z * q.z);
-          const float len = Kokkos::sqrt(qp.x * qp.x + qp.y * qp.y + qp.z * qp.z + qp.w * qp.w);
-          if (len > 1e-9f) {
-            const float s = 1.0f / len;
-            qp = F4{qp.x * s, qp.y * s, qp.z * s, qp.w * s};
-          }
+          const F3 invI = ldF3(invInertia, i);
+          if (momentsDiffer(invI))
+            freeRotate(q, omega, invI, dt);
+          else
+            q = predictedQuat(q, omega, dt);
         }
-        detail::st4(quatPred, i, qp);
+        detail::st3(angVel, i, omega);
+        detail::st4(quatPred, i, q);
       });
   space.fence();
 }

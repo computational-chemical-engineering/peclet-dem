@@ -155,8 +155,8 @@
 // §12 S13; Simulation::debugNoAdaptiveStop, test-only),
 // --shell-detection=<one_way|two_way> (Simulation::setShellDetection: the narrow phase's probe
 // directions; two_way adds B's shell points against A's SDF for shell pairs).
-// dLvel measures the velocity phase from the PREDICTED angular velocity (§12 S16): the predict's
-// explicit gyroscopic term is frame rotation, not a contact impulse.
+// dLvel takes the angular momentum of the spin before and after the step, each at its own
+// orientation: the free rotation in between keeps it.
 //
 // Output: parseable lines per run,
 //   MOMENTUM mode=.. np=.. thr=.. N=.. steps=.. dP=.. dX=.. dXpos=.. dL=.. dLcm=.. dLvel=.. ovl=..
@@ -854,36 +854,6 @@ static D3 spinOf(const State& orient, int i, const D3& w) {
 static D3 spin(const State& st, int i) {  // I w
   return spinOf(st, i, at(st.w, i));
 }
-// The angular velocity predictVelocity hands the velocity phase (no external torque in these
-// scenes): w + R [-dt invI (wb x I wb)] with wb = R^T w, in double. Isotropic or massless bodies
-// and bodies without inverse inertia keep w exactly (the kernel's own guards).
-static D3 predictedOmega(const State& st, int i, double dt) {
-  const D3 w = at(st.w, i);
-  const double i0 = st.invI[3 * i], i1 = st.invI[3 * i + 1], i2 = st.invI[3 * i + 2];
-  if (!(st.m[i] > 0) || !(i0 > 0 || i1 > 0 || i2 > 0) || (i0 == i1 && i1 == i2))
-    return w;
-  const double qx = st.q[4 * i], qy = st.q[4 * i + 1], qz = st.q[4 * i + 2], qw = st.q[4 * i + 3];
-  const double R[3][3] = {
-      {1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)},
-      {2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)},
-      {2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)}};
-  const double inv[3] = {i0, i1, i2};
-  double wb[3] = {0, 0, 0}, Lb[3];
-  for (int k = 0; k < 3; ++k)
-    for (int d = 0; d < 3; ++d)
-      wb[k] += R[d][k] * w[d];
-  for (int k = 0; k < 3; ++k)
-    Lb[k] = inv[k] > 1e-9 ? wb[k] / inv[k] : 0.0;
-  const double wxL[3] = {wb[1] * Lb[2] - wb[2] * Lb[1], wb[2] * Lb[0] - wb[0] * Lb[2],
-                         wb[0] * Lb[1] - wb[1] * Lb[0]};
-  for (int k = 0; k < 3; ++k)
-    wb[k] -= inv[k] * wxL[k] * dt;
-  D3 out{0, 0, 0};
-  for (int d = 0; d < 3; ++d)
-    out[d] = R[d][0] * wb[0] + R[d][1] * wb[1] + R[d][2] * wb[2];
-  return out;
-}
-
 // Global sums over owned bodies (host double, Allreduce).
 static Sums globalSums(const State& st) {
   double loc[10] = {0};
@@ -925,7 +895,7 @@ static D3 angularAbout(const State& st, const D3& X, const D3& V) {
   return g;
 }
 // The velocity phase's angular impulse of one step about X_pred: sum m (x_pred - X_pred) x
-// (dv - g dt) + I dw, with the lever arms at the predicted positions the phase solves at. Local
+// (dv - g dt) + d(I w), with the lever arms at the predicted positions the phase solves at. Local
 // order is fixed (no migration).
 // sum_i m_i (x_i(b) - x_i(a)), minimum image in a periodic box of side `box`, with a body's two
 // states paired by gid on rank 0 (a drift migration moves bodies between ranks within a step).
@@ -964,10 +934,13 @@ static D3 velocityPhaseTorque(const State& aLocal, const State& bLocal, const D3
   a.q = gatherBodies(aLocal.q, MPI_FLOAT);
   a.gid = gatherBodies(aLocal.gid, MPI_INT);
   const std::vector<float> bv = gatherBodies(bLocal.v, MPI_FLOAT),
-                           bw = gatherBodies(bLocal.w, MPI_FLOAT);
+                           bw = gatherBodies(bLocal.w, MPI_FLOAT),
+                           bq = gatherBodies(bLocal.q, MPI_FLOAT);
   const std::vector<int> bg = gatherBodies(bLocal.gid, MPI_INT);
   b.v.assign(a.v.size(), 0.0f);
   b.w.assign(a.w.size(), 0.0f);
+  b.q.assign(a.q.size(), 0.0f);
+  b.invI = a.invI;
   {
     std::unordered_map<int, int> where;
     for (int j = 0; j < static_cast<int>(bg.size()); ++j)
@@ -978,6 +951,8 @@ static D3 velocityPhaseTorque(const State& aLocal, const State& bLocal, const D3
         b.v[3 * i + d] = bv[3 * j + d];
         b.w[3 * i + d] = bw[3 * j + d];
       }
+      for (int d = 0; d < 4; ++d)
+        b.q[4 * i + d] = bq[4 * j + d];
     }
   }
   double loc[3] = {0, 0, 0};
@@ -988,13 +963,10 @@ static D3 velocityPhaseTorque(const State& aLocal, const State& bLocal, const D3
       xp[d] = x[d] + (v0[d] + g[d] * dt) * dt - Xpred[d];
       dv[d] = v1[d] - v0[d] - g[d] * dt;
     }
-    // Both at the orientation the phase solves at (frozen in the velocity phase). The baseline
-    // is the PREDICTED omega (docs/contact_solve_framework.md §12 S16): predictVelocity's
-    // explicit gyroscopic Euler term -dt invI (w x I w) (integration.hpp), replayed in double, is
-    // the free body's frame-rotation compensation, not a contact impulse, so it is not booked to
-    // the velocity phase. Isotropic inertia (spheres) has w x I w = 0: the baseline is w itself.
-    const D3 c = cross(xp, dv), s0 = spinOf(a, i, predictedOmega(a, i, dt)),
-             s1 = spinOf(a, i, at(b.w, i));
+    // After the solve the body turns freely (freeRotate, src/free_rotation.hpp). That changes its
+    // orientation and its angular velocity, not its angular momentum: the difference between the
+    // committed states is what the velocity phase gave it.
+    const D3 c = cross(xp, dv), s0 = spin(a, i), s1 = spin(b, i);
     for (int d = 0; d < 3; ++d)
       loc[d] += a.m[i] * c[d] + (s1[d] - s0[d]);
   }
