@@ -470,11 +470,9 @@ class Simulation : public ShapeRegistry {
   void setWallMaterialId(int wid, int mat) {
     if (wid < 0 || wid >= P_.numWalls)
       throw std::invalid_argument("wall index out of range");
-    auto h = Kokkos::create_mirror_view(P_.walls);
-    Kokkos::deep_copy(h, P_.walls);
-    h(wid).materialId = mat;
+    wallsHost_[wid].materialId = mat;
     P_.wakeRequested = true;
-    Kokkos::deep_copy(P_.walls, h);
+    uploadWalls();
   }
   void addPlane(float px, float py, float pz, float nx, float ny, float nz) {
     auto h = Kokkos::create_mirror_view(P_.planes);

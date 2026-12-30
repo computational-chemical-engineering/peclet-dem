@@ -7,6 +7,7 @@
    makes friction ACT on warm contacts (it was measured inert before).
 """
 import numpy as np
+import pytest
 from peclet import dem
 
 
@@ -88,3 +89,31 @@ def test_wall_friction_acts_through_pair_table():
     print(f"slab slide over 15 s: mu=0.05 -> {d_lo:.2f}, mu=0.9 -> {d_hi:.2f}")
     assert d_lo > 5.0, "a mu=0.05 slab must slide"
     assert abs(d_hi) < 0.1 * d_lo, "a mu=0.9 slab must stick"
+
+
+@pytest.mark.parametrize("engine", ["step", "step_hertz"])
+@pytest.mark.parametrize("then", ["set_wall_velocity", "add_sdf_wall"])
+def test_a_wall_keeps_its_material(engine, then):
+    """The pair table says e = 1 for this wall, the wall's own coefficient is 0: a sphere jumps back
+    only while the wall has its material id."""
+    s = dem.Simulation(1)
+    s.initialize_shape("sphere", 0.5)
+    lo, hi = (-2.0, -2.0, -1.0), (2.0, 2.0, 3.0)
+    s.set_domain(lo, hi)
+    s.set_periodic(False, False, False)
+    floor = dem.build_wall_sdf(lambda p: p[:, 2], (lo, hi), resolution=17)
+    wall = floor.add_to(s, restitution=0.0, friction=0.0)
+    s.set_pair_material(0, 1, 1.0, 0.0)
+    s.set_wall_material_id(wall, 1)
+    if then == "set_wall_velocity":
+        s.set_wall_velocity(wall, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    else:
+        dem.build_wall_sdf(lambda p: 1.9 - p[:, 0], (lo, hi), resolution=17).add_to(s)
+    s.set_hertz_material(0, 1.0e6, 0.25)
+    s.set_hertz_material(1, 1.0e6, 0.25)
+    s.set_solver_iterations(8, 4)
+    s.set_positions(np.array([[0.0, 0.0, 0.52]], np.float32))
+    s.set_velocities(np.array([[0.0, 0.0, -1.0]], np.float32))
+    s.set_dt(5.0e-5)
+    getattr(s, engine)(2000)
+    assert s.get_velocities()[0, 2] == pytest.approx(1.0, abs=0.02)
