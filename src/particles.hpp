@@ -382,6 +382,8 @@ struct Particles {
   // --- atomic counters / scalars (rank-0 Views) ---
   Kokkos::View<int, CpMem> pairCount, contactCount, manifoldCount, topGhost;
   Kokkos::View<float, CpMem> maxOverlap;
+  // step_hertz ran after they were written: contactCount and maxOverlap, or manifoldCount.
+  bool contactReadoutOld = false, manifoldReadoutOld = false;
   // The accumulated position projection's stop residual max |d| w per iteration (WO-12), and its
   // relaxation (a test hook for the omega scan; 0: projectionOmega's choice).
   Kokkos::View<float, CpMem> posResidual;

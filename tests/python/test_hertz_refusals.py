@@ -74,3 +74,24 @@ def test_growth_that_has_ended_is_no_growth():
     s = _pair()
     s.set_growth_params(1.0, 1.0)
     s.step_hertz(1)
+
+
+def test_the_read_out_of_an_earlier_step_is_not_given():
+    """`step_hertz` does not write `num_contacts`, `num_manifolds` and `max_overlap`: they showed the
+    numbers of the last impulse step, or 0."""
+    s = _pair()
+    s.set_solver_iterations(4, 4)
+    s.step(1)
+    assert s.max_overlap == 0.0 and s.num_contacts >= 0 and s.num_manifolds >= 0
+    s.step_hertz(2000)
+    for name in ("num_contacts", "num_manifolds", "max_overlap"):
+        with pytest.raises(RuntimeError, match="step_hertz"):
+            getattr(s, name)
+    info = s.diagnostics.profiling_info()
+    assert info["num_particles"] == 2 and info["num_contacts"] is None
+    s.compute_overlaps()  # fills two of the three
+    assert s.num_contacts >= 0 and s.max_overlap >= 0.0
+    with pytest.raises(RuntimeError, match="manifolds"):
+        s.num_manifolds
+    s.step(1)
+    assert s.num_manifolds >= 0

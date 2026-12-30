@@ -745,17 +745,20 @@ NB_MODULE(_dem, m) {
       .def_prop_ro("num_particles", &Simulation::numParticles, "The number of particles.")
       .def_prop_ro(
           "num_contacts", [](Simulation& s) { return s.numContacts(); },
-          "Broad-phase candidate pairs found in the last step (ArborX BVH query).")
+          "Contact points the narrow phase found in the last impulse step or compute_overlaps(). "
+          "After step_hertz, which does not count them, it raises RuntimeError.")
       .def_prop_ro(
           "num_manifolds", [](Simulation& s) { return s.numManifolds(); },
-          "Narrow-phase contact manifolds (touching pairs) resolved in the last step.")
+          "Contact manifolds (touching pairs) resolved in the last impulse step. After step_hertz, "
+          "which has none, it raises RuntimeError.")
       .def_prop_ro(
           "max_overlap", [](Simulation& s) { return s.maxOverlap(); },
           "Largest interpenetration of the last step: what the position solver met in its last "
           "iteration, so it under-reports the committed overlap (see "
           "docs/archive/packing_investigation.md), and the overlap of the contacts of sleeping "
           "particles with each other and with walls, which the solver leaves out. "
-          "compute_overlaps() measures the committed state.")
+          "compute_overlaps() measures the committed state. After step_hertz, which does not keep "
+          "it, it raises RuntimeError: call compute_overlaps().")
       .def("compute_overlaps", &Simulation::computeOverlaps,
            "Measure and return the maximum pair interpenetration of the current committed state. "
            "It sees this rank's particles only: in a distributed run a pair across a rank face is "

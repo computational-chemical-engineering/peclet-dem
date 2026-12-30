@@ -149,7 +149,8 @@ input as `(N,3)` and mis-indexed every row after the first). `get_sdf_grid((rx, 
 over x-fastest data, silently transposing the axes on a non-cubic grid; the setters
 (`set_sdf_shape` / `add_sdf_shape` / `add_sdf_wall`) take that same 3-D array and convert a C-order
 input implicitly. `max_overlap` is the position loop's last-iteration residual and under-reports;
-`compute_overlaps()` re-measures the committed state. Shape and mode arguments are strings whose
+`compute_overlaps()` re-measures the committed state. `step_hertz` writes none of `max_overlap`, `num_contacts`,
+`num_manifolds`: after it they raise (`contactReadoutOld`). Shape and mode arguments are strings whose
 error message lists the accepted set. No environment variable changes what the module computes.
 
 **Single-rank periodic wrap contacts are symmetric** (`step_solve.hpp` `demStep`, `ghostBand = 2 *

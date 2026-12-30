@@ -154,13 +154,16 @@ inline void bindStateReads(nb::class_<Diagnostics>& cls) {
           [](Diagnostics& d) {
             nb::dict r;
             r["num_particles"] = d.s->numParticles();
-            r["num_contacts"] = d.s->numContacts();
-            r["num_manifolds"] = d.s->numManifolds();
-            r["max_overlap"] = d.s->maxOverlap();
+            const bool old = d.s->contactReadoutOld();
+            r["num_contacts"] = old ? nb::none() : nb::cast(d.s->numContacts());
+            r["num_manifolds"] = old ? nb::none() : nb::cast(d.s->numManifolds());
+            r["max_overlap"] = old ? nb::none() : nb::cast(d.s->maxOverlap());
             return r;
           },
           "Dict of the particle / broad-phase pair / manifold counts and the last-step max "
-          "overlap (the same four values the Simulation properties carry).")
+          "overlap (the same four values the Simulation properties carry); after step_hertz, which "
+          "does "
+          "not produce them, the last three are None.")
 #ifdef PECLET_DEM_MPI
       .def_prop_ro(
           "mpi_rebuilds", [](Diagnostics& d) { return d.s->mpiRebuilds(); },

@@ -273,6 +273,7 @@ inline void demStep(Particles& P) {
 
   Kokkos::deep_copy(space, P.contactCount, 0);
   Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
+  P.contactReadoutOld = P.manifoldReadoutOld = false;
   const int nc = narrowPhaseGrow(P, np, margin);
 
   reduceContactsToManifolds(P.contacts, nc, P.manifolds, P.manifoldCount, P.contactSlot, -1,
@@ -340,6 +341,7 @@ inline float computeOverlaps(Particles& P) {
   const int np = findCollisionsGrow(P, margin);
   Kokkos::deep_copy(space, P.contactCount, 0);
   Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
+  P.contactReadoutOld = false;
   (void)narrowPhaseGrow(P, np, margin);
   if (listKept) {
     std::swap(P.pairs, P.probePairs);

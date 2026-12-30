@@ -323,6 +323,7 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
 
   Kokkos::deep_copy(space, P.contactCount, 0);
   Kokkos::deep_copy(space, P.maxOverlap, 0.0f);
+  P.contactReadoutOld = P.manifoldReadoutOld = false;
   Kokkos::Profiling::pushRegion("dem::narrow");
   const int nc = narrowPhaseGrow(P, np, margin);
   Kokkos::Profiling::popRegion();

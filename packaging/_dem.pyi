@@ -90,7 +90,7 @@ class Diagnostics:
 
     def profiling_info(self) -> dict:
         """
-        Dict of the particle / broad-phase pair / manifold counts and the last-step max overlap (the same four values the Simulation properties carry).
+        Dict of the particle / broad-phase pair / manifold counts and the last-step max overlap (the same four values the Simulation properties carry); after step_hertz, which does not produce them, the last three are None.
         """
 
     @property
@@ -438,18 +438,20 @@ class Simulation:
 
     @property
     def num_contacts(self) -> int:
-        """Broad-phase candidate pairs found in the last step (ArborX BVH query)."""
+        """
+        Contact points the narrow phase found in the last impulse step or compute_overlaps(). After step_hertz, which does not count them, it raises RuntimeError.
+        """
 
     @property
     def num_manifolds(self) -> int:
         """
-        Narrow-phase contact manifolds (touching pairs) resolved in the last step.
+        Contact manifolds (touching pairs) resolved in the last impulse step. After step_hertz, which has none, it raises RuntimeError.
         """
 
     @property
     def max_overlap(self) -> float:
         """
-        Maximum pair interpenetration recorded by the position solver in the last step (its last-iteration residual, so it under-reports the committed overlap -- see docs/archive/packing_investigation.md). compute_overlaps() measures the committed state.
+        Largest interpenetration of the last step: what the position solver met in its last iteration, so it under-reports the committed overlap (see docs/archive/packing_investigation.md), and the overlap of the contacts of sleeping particles with each other and with walls, which the solver leaves out. compute_overlaps() measures the committed state. After step_hertz, which does not keep it, it raises RuntimeError: call compute_overlaps().
         """
 
     def compute_overlaps(self) -> float:

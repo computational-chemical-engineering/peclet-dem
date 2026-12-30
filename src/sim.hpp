@@ -1013,8 +1013,25 @@ class Simulation : public ShapeRegistry {
   // on a host backend) referencing this memory — no device->host copy.
   const V3& positionsView() const { return P_.pos; }
   const V3& velocitiesView() const { return P_.vel; }
-  int numContacts() { return readInt(P_.contactCount); }
-  int numManifolds() { return readInt(P_.manifoldCount); }
+  /// step_hertz computes its forces from its own pair list and leaves these three alone: refuse the
+  /// number of an earlier step.
+  static void refuseOldReadout(bool old, const char* name) {
+    if (old)
+      throw std::runtime_error(std::string(name) +
+                               ": step_hertz does not count contacts or keep the largest overlap; "
+                               "call compute_overlaps(), which measures both on the present state");
+  }
+  bool contactReadoutOld() const { return P_.contactReadoutOld; }
+  int numContacts() {
+    refuseOldReadout(P_.contactReadoutOld, "num_contacts");
+    return readInt(P_.contactCount);
+  }
+  int numManifolds() {
+    if (P_.manifoldReadoutOld)
+      throw std::runtime_error(
+          "num_manifolds: step_hertz has no manifolds, only the impulse steps have");
+    return readInt(P_.manifoldCount);
+  }
   // TEST-ONLY checks of the last solved substep's colourings (coloring_checks.hpp).
   std::pair<int, int> debugColoringConflicts() { return coloringConflicts(P_); }
   std::pair<int, int> debugColoringLeftovers() { return coloringLeftovers(P_); }
@@ -1034,6 +1051,7 @@ class Simulation : public ShapeRegistry {
     return st;
   }
   float maxOverlap() {
+    refuseOldReadout(P_.contactReadoutOld, "max_overlap");
     float h;
     Kokkos::deep_copy(h, P_.maxOverlap);
     return h;

@@ -306,6 +306,7 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
   law.validate(P);
   refuseImpulseOnlySettings(P);
   P.hertzWallHistory = true;
+  P.contactReadoutOld = P.manifoldReadoutOld = true;
   wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);
