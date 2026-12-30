@@ -740,7 +740,10 @@ NB_MODULE(_dem, m) {
            "state is single precision and the error of the angular momentum then grows with the "
            "number of steps. A flat contact is damped too much in its first step (0.5 % of the "
            "impact speed for a cube landing flat at 1/530 of the contact time, falling as "
-           "dt^1.2). skin_frac is the Verlet pair-list skin as a fraction of the "
+           "dt^1.2). Keep the displacement per step, speed x dt, above 1e-6 of the largest "
+           "coordinate: positions are single precision, and a grain that moves less than 3e-8 to "
+           "6e-8 of its coordinate per step stands still. "
+           "skin_frac is the Verlet pair-list skin as a fraction of the "
            "radius. The list is kept between calls: n calls of one step do what "
            "one call of n steps does. One rank only: after init_mpi on more than one rank it "
            "raises RuntimeError; use step_hertz_mpi.")

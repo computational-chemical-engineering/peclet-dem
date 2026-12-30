@@ -87,6 +87,11 @@ judgement call in the moment.
   `test_hertz_calls.py`, `mpi/test_hertz_calls_mpi.py`. What a contact keeps from step to step (spring `hertzXi`,
   patch stiffness `hertzSnPair`) belongs to the contact: any new per-pair state goes through `hertzCommitHistory`,
   `hertzRebuildPairs` and `HertzPairEntry` too, so that `skin_frac` never changes a collision (`test_hertz_history*.py`).
+- **A difference step follows the coordinate it is added to, not the grain.** The normal of a grid wall is
+  the difference over one cell of the wall's grid, one function for both solvers (`wallSdfGradient`): a step of
+  1e-4 of a grain vanished in the rounding of a world coordinate and grains fell through floors far from the
+  origin. In the body's own frame (`sdfGradShape`) the grain's size is right. Gate: `test_far_from_origin.py`;
+  what single precision itself allows: `docs/solver_details.md` §2, "Small grains in a large box".
 - **Both solvers turn bodies with unequal moments by a symmetric splitting** (`src/free_rotation.hpp`), not by
   the explicit term w x I w: that one is first order and feeds energy without limit (moments 1:2:3, 100 turns
   at 1000 steps per turn: +13 %; at 100 steps per turn it blows up). In `step` it comes after the solve

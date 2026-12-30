@@ -146,6 +146,40 @@ the step where shell–shell contacts dominate; spheres pay nothing.
 contacts, but they *do* re-evaluate geometry (distance, normal, lever arms) against the updated
 predicted state every iteration.
 
+### Grid walls
+
+The normal of a grid wall is the difference of its field over **one cell of the wall's grid**, in `step`
+and in `step_hertz` (`wallSdfGradient`). On a round wall of radius 10 d it is off by 0.01° for cells of
+0.5 d, 0.04° for 1 d and 0.11° for 2 d (d: grain diameter). Where two walls of ONE grid meet, the normal
+is a mixture near the plane that has equal distance to both: a sphere that rests on the floor near a side
+wall is pushed away from it while its center is closer than 0.8 d to the wall for cells of 0.25 d, 1.2 d
+for 0.5 d, 1.4 d for 1 d and 1.9 d for 2 d. Use cells of at most half a diameter, or add floor and side
+walls as separate walls, which have no such mixture.
+
+### Small grains in a large box
+
+A coordinate is a single-precision number: at a distance X from the origin it is rounded in steps of
+(0.6 to 1.2)·10⁻⁷ X. What that does depends on X/d, not on the unit of length. Put the origin inside the
+box; measured, everything else equal (`tests/python/test_far_from_origin.py` holds the first two lines):
+
+| | X = 100 d | 1000 d | 10 000 d |
+|---|---|---|---|
+| normal of a flat or round grid wall, cells of 0.5 d | exact to 0.02° | 0.02° | 0.02° |
+| grains through a floor, `step`, 10 µm to 1 m | 0 | 0 | 0 |
+| `step`, 160 spheres at rest, time step 2e-3 s for d = 1, g = 10: rms speed / √(g d) | 8e-4 | 1e-2 | 7e-2 |
+| the same bed, deepest overlap / d | < 1e-4 | 1e-4 | 2e-3 |
+| `step`, two spheres collide: change of the velocity after it, median | 1e-4 | 1e-3 | 2e-2 |
+| `step_hertz`, the same with v Δt = 1e-4 d | 7e-3 | 7e-2 | wrong |
+| `step_hertz`, a sphere on a grid wall, v Δt = 1e-4 d | 2e-3 | 2e-2 | does not move |
+
+- `step`: the rounding of the positions is a motion of about 5e-8 X/Δt, so a bed far from the origin does not
+  come fully to rest and does not fall asleep; a smaller time step makes it worse. Good up to about 1000 d.
+- `step_hertz` moves a grain by v Δt per step, and that displacement is rounded too: at 10 roundings per step the
+  error is about 1 %, at 1 to 2 it is 10 to 80 %, and a grain that moves less than half a rounding (v Δt < 3e-8 X
+  to 6e-8 X) along an axis does not move along it at all. Example: beads with Δt = 1e-6 s at X = 1 m move 19 %
+  too fast at 0.1 m/s and stand still below 0.03 to 0.06 m/s. Keep v Δt > 1e-6 X for the speeds that matter: a
+  longer time step (softer grains) or a smaller box.
+
 ---
 
 ## 3. The shared solve driver (`demSolveContacts`, `src/solve_driver.hpp`)
@@ -520,6 +554,14 @@ What is left is the rounding of the state, kept in single precision: over 100 tu
 - A flat contact, where many shell points touch at once, is damped too much in its first step, because the
   stiffness that sets the damping is that of the step before. A cube that lands flat loses 0.5 % of its
   impact speed there at $t_c/530$; the loss falls as $\Delta t^{1.2}$.
+
+**The numbering counts for shapes.** The shell points (of a sphere: its center) of the body with the lower
+global number are tested against the field of the other one. With a point shell on either side the two choices
+are two approximations of one contact: in single collisions of boxes, tubes and spheres the speeds afterwards
+differ by 1 to 7 %. So a run of shapes agrees bit for bit between numbers of ranks only when the bodies have the same global numbers. The
+numbers are given at the first `step_mpi` / `step_hertz_mpi` after `init_mpi` (rank by rank, in the
+order of each rank's arrays) and stay with the bodies: a `rebalance` before it changes them. `step`
+depends on the order in the same way (§2, one-way).
 
 History keys are global ids, so they survive halo rebuilds and
 ownership migration; the migration pack carries each particle's slice.
