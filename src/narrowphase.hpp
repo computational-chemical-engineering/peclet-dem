@@ -163,6 +163,21 @@ KOKKOS_INLINE_FUNCTION float sampleWallSdf(F3 p, const WallSdf& w, GridView grid
   return peclet::core::geom::sampleGrid(toCoreVec(p), w.grid, grid);
 }
 
+/// The gradient of a grid wall's SDF at world point `q`, times one grid cell (callers normalise):
+/// the difference over one cell along x, along every axis. The step follows the WALL, not the
+/// grain: a world coordinate is rounded to 6e-8 of its size, and a step of 1e-4 of a grain is below
+/// that for small grains far from the origin (docs/solver_details.md, "Small grains in a large
+/// box").
+KOKKOS_FORCEINLINE_FUNCTION F3 wallSdfGradient(F3 q, const WallSdf& w, GridView wallGrid) {
+  const float hx = 0.5f / w.grid.invSpacing.x;
+  return F3{(sampleWallSdf(F3{q.x + hx, q.y, q.z}, w, wallGrid) -
+             sampleWallSdf(F3{q.x - hx, q.y, q.z}, w, wallGrid)),
+            (sampleWallSdf(F3{q.x, q.y + hx, q.z}, w, wallGrid) -
+             sampleWallSdf(F3{q.x, q.y - hx, q.z}, w, wallGrid)),
+            (sampleWallSdf(F3{q.x, q.y, q.z + hx}, w, wallGrid) -
+             sampleWallSdf(F3{q.x, q.y, q.z - hx}, w, wallGrid))};
+}
+
 /// Canonical-space SDF of a shape: analytic dispatch, or a trilinear grid sample for an imported
 /// grid SDF. `grid` may be an empty View when no grid shape is present.
 KOKKOS_INLINE_FUNCTION float sdfEvalShape(F3 p, const ShapeDesc& d, GridView grid) {
@@ -444,7 +459,6 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
         const float radius = baseR * s;  // analytic sphere radius (numPts == 0)
         const int numPts = d.numPoints;
         const F4 qA = loadF4(quat, i);
-        const float unit = differenceUnit(radius), eps = 1e-4f * unit;
 
         for (int wi = 0; wi < numWalls; ++wi) {
           const WallSdf w = walls(wi);
@@ -472,15 +486,10 @@ inline void detectWallSdf(int numReal, int numWalls, PosView pos, QuatView quat,
                   peclet::core::geom::PoolPtr<float>{nullptr}, gt);
               n = F3{w.sign * gt.x, w.sign * gt.y, w.sign * gt.z};
             } else {
-              n = F3{sampleWallSdf(F3{pw.x + eps, pw.y, pw.z}, w, wallGrid) -
-                         sampleWallSdf(F3{pw.x - eps, pw.y, pw.z}, w, wallGrid),
-                     sampleWallSdf(F3{pw.x, pw.y + eps, pw.z}, w, wallGrid) -
-                         sampleWallSdf(F3{pw.x, pw.y - eps, pw.z}, w, wallGrid),
-                     sampleWallSdf(F3{pw.x, pw.y, pw.z + eps}, w, wallGrid) -
-                         sampleWallSdf(F3{pw.x, pw.y, pw.z - eps}, w, wallGrid)};
+              n = scale3(wallSdfGradient(pw, w, wallGrid), w.grid.invSpacing.x);
             }
             const float ln = len3(n);
-            n = (ln > 1e-9f * unit) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
+            n = (ln > 1e-9f) ? scale3(n, 1.0f / ln) : F3{0, 1, 0};
 
             // For a sphere the nearest surface point is one radius toward the wall (−normal); its
             // signed gap to the wall is sdf − radius.
