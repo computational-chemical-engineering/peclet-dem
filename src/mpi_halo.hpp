@@ -95,11 +95,11 @@ struct WarmPairEntry {
 inline constexpr int kWarmCarryMax = 14;
 
 // One force-engine (Hertz–Mindlin) per-pair history entry carried through an ownership migration:
-// the gid-based pair key + the Mindlin shear spring xi. The lagged patch stiffness (snPair) is NOT
-// carried — it resets at every pair-list rebuild anyway, and a migration forces one.
+// the gid-based pair key, the Mindlin shear spring xi and the lagged patch stiffness snPair.
 struct HertzPairEntry {
   unsigned long long key;
   float xi[3];
+  float sn;
 };
 
 // The committed per-particle state that defines a particle across steps — everything except its
@@ -1836,51 +1836,43 @@ class ParticleHalo {
       }
     }
   }
-  // Force-engine (Hertz–Mindlin) history. Pack the LIVE cached-pair springs (hertzKeys/hertzXi
-  // hold the current values; keys are gid-based) onto their locally-owned endpoints.
+  // The size of a carried shear spring: decides which entries stay when a body has too many.
+  static float springSize(const HertzPairEntry& e) {
+    return std::fabs(e.xi[0]) + std::fabs(e.xi[1]) + std::fabs(e.xi[2]);
+  }
+  static void attachHertz(MigratePack& m, const HertzPairEntry& e) {
+    if (m.numHertz < kWarmCarryMax) {
+      m.hertz[m.numHertz++] = e;
+      return;
+    }
+    HertzPairEntry* worst = std::min_element(
+        m.hertz, m.hertz + kWarmCarryMax,
+        [](const auto& a, const auto& b) { return springSize(a) < springSize(b); });
+    if (springSize(e) > springSize(*worst))
+      *worst = e;
+  }
+  // Force-engine (Hertz–Mindlin) history (keys are gid-based). Pack the pairs of the live list onto
+  // their locally-owned endpoints; without a list (a second migration before the next step) those
+  // the last migration left in the hertzPrev store.
   static void carryHertzLedger(const Particles& P, std::vector<MigratePack>& packs,
                                const std::unordered_map<unsigned, int>& gidToLocal) {
-    if (P.hertzNumPairs > 0) {
-      const int hn = P.hertzNumPairs;
-      auto h_hk = Kokkos::create_mirror_view(P.hertzKeys);
-      auto h_hx = Kokkos::create_mirror_view(P.hertzXi);
-      Kokkos::deep_copy(h_hk, P.hertzKeys);
-      Kokkos::deep_copy(h_hx, P.hertzXi);
-      auto attachHertz = [&](int i, const HertzPairEntry& e, float w) {
-        MigratePack& m = packs[(std::size_t)i];
-        if (m.numHertz < kWarmCarryMax) {
-          m.hertz[m.numHertz++] = e;
-          return;
-        }
-        int worst = 0;
-        float worstW = 1e30f;
-        for (int s = 0; s < kWarmCarryMax; ++s) {
-          const float ws = std::fabs(m.hertz[s].xi[0]) + std::fabs(m.hertz[s].xi[1]) +
-                           std::fabs(m.hertz[s].xi[2]);
-          if (ws < worstW) {
-            worstW = ws;
-            worst = s;
-          }
-        }
-        if (w > worstW)
-          m.hertz[worst] = e;
-      };
-      for (int e = 0; e < hn; ++e) {
-        HertzPairEntry he;
-        he.key = h_hk(e);
-        he.xi[0] = h_hx(e, 0);
-        he.xi[1] = h_hx(e, 1);
-        he.xi[2] = h_hx(e, 2);
-        if (he.xi[0] == 0.0f && he.xi[1] == 0.0f && he.xi[2] == 0.0f)
-          continue;  // open / historyless pair: nothing worth carrying
-        const float w = std::fabs(he.xi[0]) + std::fabs(he.xi[1]) + std::fabs(he.xi[2]);
-        const unsigned hi = static_cast<unsigned>(he.key >> 32);
-        const unsigned lo = static_cast<unsigned>(he.key & 0xFFFFFFFFu);
-        if (auto it = gidToLocal.find(hi); it != gidToLocal.end())
-          attachHertz(it->second, he, w);
-        if (auto it = gidToLocal.find(lo); it != gidToLocal.end())
-          attachHertz(it->second, he, w);
-      }
+    const bool live = P.hertzNumPairs >= 0;
+    const int hn = live ? P.hertzNumPairs : P.hertzPrevCount;
+    if (hn == 0)
+      return;
+    const auto keys = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                          live ? P.hertzKeys : P.hertzPrevKeys);
+    const auto xi =
+        Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), live ? P.hertzXi : P.hertzPrevXi);
+    const auto sn = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
+                                                        live ? P.hertzSnPair : P.hertzPrevSn);
+    for (int e = 0; e < hn; ++e) {
+      const HertzPairEntry he{keys(e), {xi(e, 0), xi(e, 1), xi(e, 2)}, sn(e)};
+      if (springSize(he) == 0.0f && he.sn == 0.0f)
+        continue;  // open / historyless pair: nothing worth carrying
+      for (const unsigned long long gid : {he.key >> 32, he.key & 0xFFFFFFFFull})
+        if (auto it = gidToLocal.find(static_cast<unsigned>(gid)); it != gidToLocal.end())
+          attachHertz(packs[(std::size_t)it->second], he);
     }
   }
   // Force-engine (Hertz–Mindlin) wall history: each particle's wall-history slots, verbatim.
@@ -2069,23 +2061,24 @@ class ParticleHalo {
                                   }),
                       hertzLedger.end());
     const int nh = (int)hertzLedger.size();
-    if ((int)P.hertzPrevKeys.extent(0) < nh) {
-      P.hertzPrevKeys = Kokkos::View<unsigned long long*, CpMem>("hertzPrevKeys", nh);
-      P.hertzPrevXi = Kokkos::View<float* [3], CpMem>("hertzPrevXi", nh);
-    }
+    P.growHertzHistory(nh);
     if (nh > 0) {
       auto hk = Kokkos::create_mirror_view(P.hertzPrevKeys);
       auto hx = Kokkos::create_mirror_view(P.hertzPrevXi);
+      auto hs = Kokkos::create_mirror_view(P.hertzPrevSn);
       Kokkos::deep_copy(hk, P.hertzPrevKeys);
       Kokkos::deep_copy(hx, P.hertzPrevXi);
+      Kokkos::deep_copy(hs, P.hertzPrevSn);
       for (int e = 0; e < nh; ++e) {
         hk(e) = hertzLedger[(std::size_t)e].key;
         hx(e, 0) = hertzLedger[(std::size_t)e].xi[0];
         hx(e, 1) = hertzLedger[(std::size_t)e].xi[1];
         hx(e, 2) = hertzLedger[(std::size_t)e].xi[2];
+        hs(e) = hertzLedger[(std::size_t)e].sn;
       }
       Kokkos::deep_copy(P.hertzPrevKeys, hk);
       Kokkos::deep_copy(P.hertzPrevXi, hx);
+      Kokkos::deep_copy(P.hertzPrevSn, hs);
     }
     P.hertzPrevCount = nh;
     P.hertzNumPairs = -1;

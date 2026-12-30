@@ -46,10 +46,11 @@
 
 namespace peclet::dem {
 
-/// Rebuild the Hertz cached pair list with margin `skin`, carrying the Mindlin shear history
-/// across by pair key (permutation sort of the OLD list, binary search from the NEW). Keys are
-/// built from GLOBAL ids (identity == local index single-rank, so single-GPU behaviour is
-/// unchanged; under MPI ghost slots are not stable identities, gids are).
+/// Rebuild the Hertz cached pair list with margin `skin`, carrying what a contact keeps from step
+/// to step (Mindlin spring xi, patch stiffness snPair) across by pair key (permutation sort of the
+/// OLD list, binary search from the NEW). Keys are built from GLOBAL ids (identity == local index
+/// single-rank, so single-GPU behaviour is unchanged; under MPI ghost slots are not stable
+/// identities, gids are).
 inline void hertzRebuildPairs(Particles& P, float skin) {
   CpExec space;
   Kokkos::deep_copy(space, P.posPred, P.pos);  // broadphase reads posPred
@@ -59,16 +60,16 @@ inline void hertzRebuildPairs(Particles& P, float skin) {
     P.hertzXi = Kokkos::View<float* [3], CpMem>("hertzXi", need);
     P.hertzSnPair = Kokkos::View<float*, CpMem>("hertzSnPair", need);
     P.hertzKeys = Kokkos::View<unsigned long long*, CpMem>("hertzKeys", need);
-    P.hertzPrevKeys = Kokkos::View<unsigned long long*, CpMem>("hertzPrevKeys", need);
-    P.hertzPrevXi = Kokkos::View<float* [3], CpMem>("hertzPrevXi", need);
   }
   // keys for the new list + history carry from the previous sorted list
   {
     auto pairs = P.pairs;
     auto keys = P.hertzKeys;
     auto xi = P.hertzXi;
+    auto sn = P.hertzSnPair;
     auto pk = P.hertzPrevKeys;
     auto px = P.hertzPrevXi;
+    auto ps = P.hertzPrevSn;
     auto gid = P.gid;
     const int pc = P.hertzPrevCount;
     Kokkos::parallel_for(
@@ -95,14 +96,11 @@ inline void hertzRebuildPairs(Particles& P, float skin) {
           xi(idx, 0) = hit ? px(l, 0) : 0.0f;
           xi(idx, 1) = hit ? px(l, 1) : 0.0f;
           xi(idx, 2) = hit ? px(l, 2) : 0.0f;
+          sn(idx) = hit ? ps(l) : 0.0f;  // as for a listed pair that does not touch
         });
   }
   P.hertzNumPairs = np;
   P.hertzListSkin = skin;
-  {  // lagged patch-stiffness store: reset at rebuild (one mis-damped step, harmless)
-    auto sn = Kokkos::subview(P.hertzSnPair, Kokkos::pair<int, int>(0, np));
-    Kokkos::deep_copy(space, sn, 0.0f);
-  }
   Kokkos::deep_copy(space, P.hertzRefPos, P.pos);
   Kokkos::deep_copy(space, P.hertzDispMax, 0.0f);
   space.fence();
@@ -119,6 +117,7 @@ inline void hertzCommitHistory(Particles& P) {
     return;
   }
   CpExec space;
+  P.growHertzHistory(static_cast<int>(P.hertzKeys.extent(0)));
   const auto rng = Kokkos::pair<int, int>(0, n);
   auto kd = Kokkos::subview(P.hertzPrevKeys, rng);
   Kokkos::deep_copy(space, kd, Kokkos::subview(P.hertzKeys, rng));
@@ -130,12 +129,15 @@ inline void hertzCommitHistory(Particles& P) {
   Kokkos::Experimental::sort_by_key(space, kd, perm);
   auto xi = P.hertzXi;
   auto px = P.hertzPrevXi;
+  auto sn = P.hertzSnPair;
+  auto ps = P.hertzPrevSn;
   Kokkos::parallel_for(
       "peclet::dem::hertz_gather", Kokkos::RangePolicy<CpExec>(space, 0, n), KOKKOS_LAMBDA(int i) {
         const int j = perm(i);
         px(i, 0) = xi(j, 0);
         px(i, 1) = xi(j, 1);
         px(i, 2) = xi(j, 2);
+        ps(i) = sn(j);
       });
   P.hertzPrevCount = n;
   space.fence();
@@ -143,8 +145,8 @@ inline void hertzCommitHistory(Particles& P) {
 
 /// Hertz–Mindlin force-law policy (the first force law; see file comment). Owns the law-specific
 /// parts: pair-list/history rebuild semantics, wall candidates, and the force kernels. Per-pair
-/// state: Mindlin shear history xi (+ lagged patch stiffness snPair, reset at rebuild); per-
-/// (particle, wall) state: xiWall/snWall.
+/// state: Mindlin shear history xi and lagged patch stiffness snPair; per-(particle, wall) state:
+/// xiWall/snWall.
 struct HertzMindlinLaw {
   /// The body state a Hertz contact reads.
   static HertzBodies bodies(const Particles& P) {
@@ -303,6 +305,7 @@ inline void demStepForce(Particles& P, float dt, int nsteps, float skinFrac, con
                          const Hooks& hooks) {
   law.validate(P);
   refuseImpulseOnlySettings(P);
+  P.hertzWallHistory = true;
   wakeAll(P);  // the force-based engine has no sleeping and moves every body
   // world radii of the owned span (a halo gather re-fills owned + ghosts)
   fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numReal);

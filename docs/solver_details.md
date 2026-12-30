@@ -497,7 +497,8 @@ only steer the impulse solve (iterations, stabilization, sleeping, restitution m
 restitution, coloring, `set_verlet_skin`) do nothing here.
 
 The driver owns the engine-generic machinery — a cached **Verlet pair list** whose slots carry the
-per-pair shear history $\boldsymbol\xi$ (rebuilt when any particle moved skin/2, history carried
+per-pair shear history $\boldsymbol\xi$ and, for bodies with a point shell, the stiffness of the
+contact patch in the last step, which sets its damping (rebuilt when any particle moved skin/2, both carried
 across a rebuild by pair key; the displacement is tested every 16 steps, counted across calls, so n
 calls of one step give what one call of n steps gives), the wall candidate list, symplectic-Euler integration, displacement
 tracking and profiling — while the force law is a **policy**: `HertzMindlinLaw` is the first, and

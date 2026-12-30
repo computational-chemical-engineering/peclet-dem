@@ -624,8 +624,7 @@ class Simulation : public ShapeRegistry {
           " particles exceed Simulation(capacity=" + std::to_string(P_.capacity) + ")");
     P_.numReal = n;
     P_.numParticles = n;
-    P_.hertzNumPairs = -1;  // particle indices changed: invalidate the hertz pair cache
-    P_.hertzPrevCount = 0;
+    dropHertzList(P_);     // particle indices changed: the list and the springs of step_hertz end
     P_.prevPairCount = 0;  // stale persistent-pair ledger must not warm-start the new set
     P_.impNumPairs = -1;   // the Verlet-skin pair list belongs to the old set
     P_.wakeRequested = true;

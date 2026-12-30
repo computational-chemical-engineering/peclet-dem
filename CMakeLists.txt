@@ -161,7 +161,8 @@ if(PECLET_DEM_BUILD_TESTS)
     endif()
     separate_arguments(_mpi_preflags NATIVE_COMMAND "${MPIEXEC_PREFLAGS}")
     foreach(t validate_exact validate_periodic verify_distributed verify_rotating_drum_mpi
-            contact_point_mpi one_rank_calls_mpi thermostat_mpi deep_bed_mpi hertz_calls_mpi)
+            contact_point_mpi one_rank_calls_mpi thermostat_mpi deep_bed_mpi hertz_calls_mpi
+            hertz_history_mpi)
       foreach(np 1 2 4)
         add_test(NAME python_mpi_${t}_np${np}
                  COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np} ${_mpi_preflags}

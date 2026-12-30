@@ -244,6 +244,7 @@ struct Particles {
   Kokkos::View<unsigned long long*, CpMem> hertzKeys;      // keys of the cached pairs
   Kokkos::View<unsigned long long*, CpMem> hertzPrevKeys;  // sorted keys of the PREVIOUS list
   Kokkos::View<float* [3], CpMem> hertzPrevXi;             // xi aligned with hertzPrevKeys
+  Kokkos::View<float*, CpMem> hertzPrevSn;                 // hertzSnPair, likewise
   Kokkos::View<float* [3], CpMem> hertzXiWall;             // per (particle, wall) shear history
   Kokkos::View<int*, CpMem> hertzWallCand;  // near-wall candidate slots (i * 8 + wallIdx)
   Kokkos::View<int, CpMem> hertzWallCandCount;
@@ -256,9 +257,10 @@ struct Particles {
   Kokkos::View<float*, CpMem> hertzE, hertzNu;  // per-material Young / Poisson
   int hertzNumPairs = -1;                       // -1: no valid cached list
   int hertzPrevCount = 0;
-  float hertzListSkin = 0.0f;    // the skin the cached list was built with
-  int hertzUncheckedSteps = 0;   // steps since the last displacement test (hertzListOutrun)
-  bool hertzRebuildDue = false;  // renew the list before the next step; its springs carry over
+  bool hertzWallHistory = false;  // step_hertz has run: hertzXiWall / hertzSnWall may hold values
+  float hertzListSkin = 0.0f;     // the skin the cached list was built with
+  int hertzUncheckedSteps = 0;    // steps since the last displacement test (hertzListOutrun)
+  bool hertzRebuildDue = false;   // renew the list before the next step; its springs carry over
   static constexpr int kHertzMaxWalls = 4;
   // Stabilization mode of the staged velocity solve (Phase B; see sim.hpp): 0 = off (pure
   // symmetric PGS), 1 = one-sided grounded pass (default), 2 = multilevel (level-ordered
@@ -649,6 +651,15 @@ struct Particles {
     wallNodes = Kokkos::View<peclet::core::geom::ShapeNode<float>*, CpMem>("wallNodes", 1);
     shapeNodes = Kokkos::View<peclet::core::geom::ShapeNode<float>*, CpMem>("shapeNodes", 1);
     numWalls = 0;
+  }
+
+  /// Room for `n` pairs in the store of the previous Hertz list. Its contents are lost.
+  void growHertzHistory(int n) {
+    if (static_cast<int>(hertzPrevKeys.extent(0)) >= n)
+      return;
+    hertzPrevKeys = Kokkos::View<unsigned long long*, CpMem>("hertzPrevKeys", n);
+    hertzPrevXi = Kokkos::View<float* [3], CpMem>("hertzPrevXi", n);
+    hertzPrevSn = Kokkos::View<float*, CpMem>("hertzPrevSn", n);
   }
 
   // Grow the per-particle SoA to hold at least `newCap` particles (real + periodic-ghost headroom),

@@ -84,7 +84,9 @@ judgement call in the moment.
   (`findCollisionsGrow`; an impulse step: `dropHertzList`), and new sizes drop it (`radiiChanged`). Gate: `tests/python/test_pair_list.py`.
   `step_hertz` keeps its finding "renew the list" between calls (`hertzRebuildDue`; the same flag for a
   new wall, shape, size, mass or material: the springs carry over): never a local of one call. Gates:
-  `test_hertz_calls.py`, `mpi/test_hertz_calls_mpi.py`.
+  `test_hertz_calls.py`, `mpi/test_hertz_calls_mpi.py`. What a contact keeps from step to step (spring `hertzXi`,
+  patch stiffness `hertzSnPair`) belongs to the contact: any new per-pair state goes through `hertzCommitHistory`,
+  `hertzRebuildPairs` and `HertzPairEntry` too, so that `skin_frac` never changes a collision (`test_hertz_history*.py`).
 - **Radius and halo sizing derive from `baseRadius*scale*globalScale`** — all three factors.
 - **Distributed contacts are owner-exclusive with reverse accumulation**, not solved redundantly
   on both owners (the redundant solve was momentum-non-conserving under Gauss–Seidel).
@@ -111,7 +113,7 @@ OMP_NUM_THREADS=2 OMP_PROC_BIND=false PYTHONPATH=<core-python-build> \
 | `tests/arborx` | ArborX broad-phase vs an O(N^2) oracle + the full single-rank pipeline + tube/box detection + masses after an exception in the solve | 4 |
 | `tests/kokkos_mpi` (needs `PECLET_DEM_MPI`) | distributed step (XPBD + Hertz engines, closed + periodic, mid-run rebalance) / migration / rebalance vs single-rank, and the collective schedule under rank-divergent layouts (`halo_schedule_*`: one-sided halo, divergent Verlet-skin rebuild, skin reuse across a reordering migration or with empty ranks; a hang = TIMEOUT 120 s) and the ghost band (`ghost_band_*`: a cross-face pair just inside the contact reach vs `MPI_COMM_SELF`), np=1,2,4, and `migrate_to_weights(w, align)` vs flow's aligned partition (`align_*`, np=1,2,4,8); label `mpi` | 55 |
 | `tests/python` | `python_tests` = `pytest tests/python` on the module in the build tree: Hertz + non-spherical Hertz, cone friction (Walton), pair materials, coloured GS (binary exactness, conservation, Enskog cooling, colouring invariant), statics battery, bounce, restitution, SDF particles, hollow-cylinder overlap, growth packing, rotating drum, periodic wrap symmetry; label `python` | 1 |
-| `tests/python/mpi` (needs `PECLET_DEM_MPI`) | `python_mpi_<name>_np{1,2,4}`: exact step vs serial, short against long `step_hertz_mpi` calls, periodic wrap, cross-rank observables, MPI rotating drum, refined impulsive contact point (bitwise vs serial), one-rank calls after `init_mpi`, one temperature for the thermostat — launched through `mpirun`, on core's `peclet.halo` + mpi4py (put a built `core/python` tree on `PYTHONPATH`; exit 77 = ctest SKIP when that stack is missing); labels `python;mpi` | 24 |
+| `tests/python/mpi` (needs `PECLET_DEM_MPI`) | `python_mpi_<name>_np{1,2,4}`: exact step vs serial, short against long `step_hertz_mpi` calls, a contact that changes ranks, periodic wrap, cross-rank observables, MPI rotating drum, refined impulsive contact point (bitwise vs serial), one-rank calls after `init_mpi`, one temperature for the thermostat — launched through `mpirun`, on core's `peclet.halo` + mpi4py (put a built `core/python` tree on `PYTHONPATH`; exit 77 = ctest SKIP when that stack is missing); labels `python;mpi` | 30 |
 
 Each `tests/<suite>/CMakeLists.txt` still configures standalone (`cmake -S tests/kokkos -B build_kokkos
 -DCMAKE_PREFIX_PATH=... [-DPECLET_CORE_DIR=<suite>/core]`) for a quick single-suite loop. `-DMPIEXEC_PREFLAGS=--oversubscribe`

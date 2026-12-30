@@ -128,10 +128,15 @@ inline int findCollisionsGrow(Particles& P, float margin) {
 }
 
 /// An impulse step ends the list of step_hertz: it searches into the same buffer, and it moves the
-/// bodies without the shear springs that belong to the list.
+/// bodies without the springs that belong to the list and to the walls.
 inline void dropHertzList(Particles& P) {
   P.hertzNumPairs = -1;
   P.hertzPrevCount = 0;
+  if (P.hertzWallHistory) {
+    Kokkos::deep_copy(P.hertzXiWall, 0.0f);
+    Kokkos::deep_copy(P.hertzSnWall, 0.0f);
+    P.hertzWallHistory = false;
+  }
 }
 
 /// Verlet-cached impulse broadphase (single-GPU, non-periodic). Reuse the last ArborX candidate
