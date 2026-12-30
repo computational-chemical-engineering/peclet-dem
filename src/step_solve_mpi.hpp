@@ -394,12 +394,13 @@ struct MpiForceHooks {
     if (allMax(e) >= slack && commSize > 1) {
       halo.migrateToBlocks(P);
       ++P.splitStats.driftMigrations;
-      // The owned force accumulators are zeroed as they are consumed (integrate), the ghost ones
-      // only at the start of each step (clearGhostScratch) and then left holding the discarded
-      // ghost halves. A migration turns former ghost slots into owned ones: clear the owned range
-      // so no stale ghost force is integrated (measured: dP 1e-8 -> 9e-4 at the first migration).
-      zeroForceScratch(P.deltaVel, P.deltaAngVel, 0, P.numReal);
     }
+    // The owned force accumulators are zeroed as they are consumed (integrate), the ghost ones only
+    // at the start of each step (clearGhostScratch) and then left holding the discarded ghost
+    // halves. A migration, here or between two calls (rebalance, migrate_to_weights), turns former
+    // ghost slots into owned ones: clear the owned range so no stale ghost force is integrated
+    // (measured: dP 1e-8 -> 9e-4 here, -> 2.4e-2 with a rebalance between calls).
+    zeroForceScratch(P.deltaVel, P.deltaAngVel, 0, P.numReal);
     halo.invalidateTopology();  // fresh band + fresh positions at every pair rebuild
     halo.gather(P, band);
     fillWorldRadii(P.scale, P.rad, P.globalScale, P.baseRadius, P.numParticles);

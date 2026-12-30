@@ -108,6 +108,101 @@ def test_new_masses_reach_the_neighbour_ranks():
     assert np.all(scale > 1.0e-2) and np.all(np.abs(total) < 1.0e-5 * scale)
 
 
+def _move_the_boundary(s, k):
+    """Put four times the weight on the low or on the high part of x, in turn: bodies change ranks."""
+    weights = np.ones((16, 16, 16), np.float32)  # z, y, x
+    weights[:, :, :(4 if k % 2 else 12)] = 4.0
+    s.migrate_to_weights(weights.ravel())
+
+
+@skip_unless_mpi
+def test_a_boundary_moved_between_calls_keeps_the_momentum():
+    """A rank keeps the forces it computed on its ghosts. A body that came over between two calls got
+    them in its first step: the momentum was wrong by up to 2.4e-2 of the sum of |m v|."""
+    comm = MPI.COMM_WORLD
+    ax = 4.0 + 0.8 * (np.arange(4) - 1.5)  # overlap 0.2: they push each other apart
+    s = _scene(comm, np.array([[x, y, z] for z in ax for y in ax for x in ax]), walls=False)
+    worst, owned = 0.0, set()
+    for k in range(60):
+        s.step_hertz_mpi(1 + k % 5)
+        (_move_the_boundary if k % 3 else lambda s, k: s.rebalance())(s, k)
+        owned.add(s.num_particles)
+        v = np.asarray(s.get_velocities(), dtype=np.float64).reshape(-1, 3)
+        total, scale = comm.allreduce(v.sum(axis=0)), comm.allreduce(np.abs(v).sum())
+        worst = max(worst, np.abs(total).max() / scale)
+    if comm.rank == 0:
+        print(f"np={comm.size}: momentum / sum |m v| {worst:.1e}, bodies here {sorted(owned)}")
+    assert comm.size == 1 or len(owned) > 1
+    assert worst < 1.0e-6
+
+
+def _shapes(pos, ids, walls_of):
+    """Spheres, boxes and tubes on a floor between four walls."""
+    s = dem.Simulation(1024)
+    s.initialize_shape("sphere", radius=0.5)
+    s.add_shape("box", 0.35)
+    s.add_shape("hollow_cylinder", radius=0.4, height=1.0, thickness=0.4)
+    s.set_domain((0.0, 0.0, 0.0), (W, W, H))
+    s.set_periodic(False, False, False)
+    s.set_gravity((0.0, 0.0, -10.0))
+    s.set_material_params(0.4, 0.0, 0.4)
+    s.set_hertz_material(0, 2.0e5, 0.3)
+    s.set_dt(2.0e-4)
+    dem.build_wall_sdf(walls_of, ((0.0, 0.0, -1.0), (W, W, H)), resolution=(33, 33, 37)).add_to(
+        s, restitution=0.3, friction=0.4)
+    q = np.random.default_rng(3).normal(size=(64, 4))[ids]
+    v = np.random.default_rng(4).normal(0.0, 0.5, (64, 3))[ids]
+    s.set_positions(_f32(pos[ids].reshape(-1, 3)))
+    s.set_shape_ids((ids % 3).astype(np.int32))
+    s.set_quaternions(_f32((q / np.linalg.norm(q, axis=1)[:, None]).reshape(-1, 4)))
+    s.set_velocities(_f32(v.reshape(-1, 3)))
+    return s
+
+
+def _nothing(s, k):
+    pass
+
+
+@skip_unless_mpi
+def test_a_bed_of_shapes_is_that_of_one_rank():
+    """64 bodies of three shapes settle, 700 steps in calls of 7. Between the calls: nothing, or a
+    boundary that moves to and fro. The numbering is that of the one-rank run, because a pair of shapes is not
+    symmetric in it (docs/solver_details.md section 9)."""
+    comm = MPI.COMM_WORLD
+    ax = 2.3 + 1.15 * np.arange(4)
+    pos = np.array([(x, y, 0.7 + 1.2 * k) for k in range(4) for y in ax for x in ax])
+
+    def box(p):
+        return np.minimum.reduce([p[:, 2], p[:, 0] - 1.5, W - 1.5 - p[:, 0], p[:, 1] - 1.5,
+                                  W - 1.5 - p[:, 1]])
+
+    one = _shapes(pos, np.arange(64), box)
+    host = isinstance(one.get_positions_view(), np.ndarray)
+    for _ in range(100):
+        one.step_hertz(7)
+    want = _gathered(MPI.COMM_SELF, one)
+    for between in (_nothing, _move_the_boundary):
+        s = _shapes(pos, np.array_split(np.arange(64), comm.size)[comm.rank], box)
+        s.init_mpi(origin=(0.0, 0.0, 0.0), extent=(W, W, H), cells=(16, 16, 16),
+                   periodic=(False, False, False))
+        s.enable_mpi_step()
+        s.step_hertz_mpi(0)  # numbers the bodies, before the first of them changes ranks
+        s.rebalance()
+        for k in range(100):
+            s.step_hertz_mpi(7)
+            between(s, k)
+        got = _gathered(comm, s)
+        assert np.isfinite(got).all() and len(got) == 64
+        gap = np.linalg.norm(got[:, None, :3] - want[None, :, :3], axis=2)
+        nearest = gap.argmin(axis=1)
+        diff = np.abs(got - want[nearest]).max()
+        if comm.rank == 0:
+            print(f"np={comm.size}, between calls {between.__name__}: against one rank {diff:.1e}")
+        assert len(set(nearest)) == 64
+        if host:
+            assert diff < 1.0e-4
+
+
 @skip_unless_mpi
 def test_a_force_on_one_rank_is_refused_on_all():
     """A rank that raises alone leaves the others waiting for it."""
@@ -130,4 +225,6 @@ def test_a_force_on_one_rank_is_refused_on_all():
 
 if __name__ == "__main__":
     script_main(test_short_calls_are_one_long_call, test_new_masses_reach_the_neighbour_ranks,
+                test_a_boundary_moved_between_calls_keeps_the_momentum,
+                test_a_bed_of_shapes_is_that_of_one_rank,
                 test_a_force_on_one_rank_is_refused_on_all)
