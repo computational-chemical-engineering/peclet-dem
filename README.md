@@ -66,6 +66,7 @@ Performance-portable Discrete Element Method (DEM) particle simulation: an XPBD 
 │   ├── solver_hertz.hpp          # Soft-sphere Hertz-Mindlin force model
 │   ├── sleeping.hpp              # Island sleeping / freezing for the statics path
 │   ├── integration.hpp           # Time integration & prediction
+│   ├── free_rotation.hpp         # Free rotation of a body with unequal moments of inertia
 │   ├── periodicity.hpp           # Periodic ghost generation
 │   ├── output_sdf.hpp            # Packed-bed SDF grid reconstruction (get_sdf_grid)
 │   ├── io.hpp                    # LAMMPS-dump + SDF-VTI export

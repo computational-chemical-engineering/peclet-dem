@@ -735,7 +735,9 @@ NB_MODULE(_dem, m) {
            "set_dt (SDF walls, non-periodic; planes, analytic walls, external forces and torques, "
            "thermostat and growth raise RuntimeError): viscoelastic Hertz normal force + Mindlin "
            "shear-history spring, Coulomb-clamped; (e, mu) from the pair-material tables, "
-           "stiffness from set_hertz_material. skin_frac is the Verlet pair-list skin as a "
+           "stiffness from set_hertz_material. Bodies with unequal moments of inertia precess (a "
+           "splitting of second order that keeps the angular momentum). skin_frac is the Verlet "
+           "pair-list skin as a "
            "fraction of the radius. The list is kept between calls: n calls of one step do what "
            "one call of n steps does. One rank only: after init_mpi on more than one rank it "
            "raises RuntimeError; use step_hertz_mpi.")

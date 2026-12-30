@@ -503,7 +503,17 @@ across a rebuild by pair key; the displacement is tested every 16 steps, counted
 calls of one step give what one call of n steps gives), the wall candidate list, symplectic-Euler integration, displacement
 tracking and profiling — while the force law is a **policy**: `HertzMindlinLaw` is the first, and
 other explicit laws (linear spring-dashpot, cohesive/JKR, bonded) slot in beside it reusing the same
-driver, halo choreography and tests. History keys are global ids, so they survive halo rebuilds and
+driver, halo choreography and tests.
+
+Rotation is integrated as translation is: the torque of a step changes the angular velocity at the
+orientation where it was evaluated, $L \leftarrow L + \tau\,\Delta t$, then the body turns freely for
+$\Delta t$. For unequal principal moments (more than 1e-6 apart, relative) the angular velocity changes
+during that turn. `freeRotate` (`src/free_rotation.hpp`) splits it into turns about the body axes
+x, y, z, y, x (Dullweber, Leimkuhler, McLachlan 1997): second order, $L$ exact, energy error bounded.
+What is left is the rounding of the state, kept in single precision: over 100 turns 1e-5 of $L$
+(moments 1:2:3 and 1:1:10, 100 and 1000 steps per turn), over one impact at $t_c/500$ up to 2e-6.
+
+History keys are global ids, so they survive halo rebuilds and
 ownership migration; the migration pack carries each particle's slice.
 
 ---

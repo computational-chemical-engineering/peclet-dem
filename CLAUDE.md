@@ -87,6 +87,9 @@ judgement call in the moment.
   `test_hertz_calls.py`, `mpi/test_hertz_calls_mpi.py`. What a contact keeps from step to step (spring `hertzXi`,
   patch stiffness `hertzSnPair`) belongs to the contact: any new per-pair state goes through `hertzCommitHistory`,
   `hertzRebuildPairs` and `HertzPairEntry` too, so that `skin_frac` never changes a collision (`test_hertz_history*.py`).
+- **`step_hertz` turns bodies with unequal moments by a symmetric splitting** (`src/free_rotation.hpp`), not by
+  the explicit term w x I w: that one is first order and feeds energy without limit (moments 1:2:3, 100 turns
+  at 1000 steps per turn: +13 %; at 100 steps per turn it blows up). Gate: `test_free_rotation.py`.
 - **Radius and halo sizing derive from `baseRadius*scale*globalScale`** — all three factors.
 - **Distributed contacts are owner-exclusive with reverse accumulation**, not solved redundantly
   on both owners (the redundant solve was momentum-non-conserving under Gauss–Seidel).

@@ -17,6 +17,7 @@
 #include <Kokkos_Sort.hpp>
 
 #include "contact_preprocessing.hpp"
+#include "free_rotation.hpp"
 #include "narrowphase.hpp"
 #include "particles.hpp"
 
@@ -442,10 +443,24 @@ inline int hertzBuildWallCandidates(int numReal, int numWalls,
   return n < cap ? n : cap;
 }
 
-/// Symplectic-Euler kick-drift (MUSEN-style) + displacement tracking for the Verlet rebuild.
-/// Spheres: isotropic inertia, angular update needs no orientation. Reads `bodies`' invMass and
-/// invInertia (and quat for anisotropic inertia); updates vel, angVel, pos (and quat with
-/// integrateOrientation) in place.
+/// The orientation q turned at the angular velocity w (world frame) for a time dt:
+/// q += dt/2 (0, w) q, renormalized.
+KOKKOS_INLINE_FUNCTION F4 turnedAtSpin(F4 q, F3 w, float dt) {
+  const F4 dq{0.5f * dt * (w.x * q.w + w.y * q.z - w.z * q.y),
+              0.5f * dt * (w.y * q.w + w.z * q.x - w.x * q.z),
+              0.5f * dt * (w.z * q.w + w.x * q.y - w.y * q.x),
+              0.5f * dt * (-w.x * q.x - w.y * q.y - w.z * q.z)};
+  const F4 r{q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w};
+  const float qn = Kokkos::sqrt(r.x * r.x + r.y * r.y + r.z * r.z + r.w * r.w);
+  return qn > 1e-12f ? F4{r.x / qn, r.y / qn, r.z / qn, r.w / qn} : q;
+}
+
+/// Symplectic-Euler kick-drift (MUSEN-style): the force and the torque of the step change velocity
+/// and angular velocity at the position and orientation where they were evaluated, then the body
+/// moves on freely for dt, in rotation as in translation. The free rotation of a body with unequal
+/// moments is `freeRotate`, always; equal moments keep the angular velocity, and the orientation is
+/// followed only with `integrateOrientation` (a sphere needs none). Reads `bodies`' invMass and
+/// invInertia; updates vel, angVel, pos, quat in place and clears force and torque.
 inline void hertzIntegrate(int numReal, Kokkos::View<float* [3], CpMem> force,
                            Kokkos::View<float* [3], CpMem> torque, const BodyState& bodies,
                            F3 gravity, float dt, bool integrateOrientation = false) {
@@ -473,22 +488,14 @@ inline void hertzIntegrate(int numReal, Kokkos::View<float* [3], CpMem> force,
             angVel(i, c) += (&dw.x)[c] * dt;
             pos(i, c) += vel(i, c) * dt;
           }
-          if (integrateOrientation) {
+          if (momentsDiffer(iI)) {
             F4 q = loadF4(quat, i);
-            const F3 w{angVel(i, 0), angVel(i, 1), angVel(i, 2)};
-            // q += dt/2 * (0, w) x q, renormalized
-            F4 dq{0.5f * dt * (w.x * q.w + w.y * q.z - w.z * q.y),
-                  0.5f * dt * (w.y * q.w + w.z * q.x - w.x * q.z),
-                  0.5f * dt * (w.z * q.w + w.x * q.y - w.y * q.x),
-                  0.5f * dt * (-w.x * q.x - w.y * q.y - w.z * q.z)};
-            q = F4{q.x + dq.x, q.y + dq.y, q.z + dq.z, q.w + dq.w};
-            const float qn = Kokkos::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-            if (qn > 1e-12f) {
-              quat(i, 0) = q.x / qn;
-              quat(i, 1) = q.y / qn;
-              quat(i, 2) = q.z / qn;
-              quat(i, 3) = q.w / qn;
-            }
+            F3 w = loadF3(angVel, i);
+            freeRotate(q, w, iI, dt);
+            detail::st4(quat, i, q);
+            detail::st3(angVel, i, w);
+          } else if (integrateOrientation) {
+            detail::st4(quat, i, turnedAtSpin(loadF4(quat, i), loadF3(angVel, i), dt));
           }
         }
         force(i, 0) = force(i, 1) = force(i, 2) = 0.0f;
