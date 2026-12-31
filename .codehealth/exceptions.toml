@@ -13,4 +13,10 @@
 #   reason = "one sentence a reader accepts"
 #   approved = "Desk card flow-scalar-land, 2027-01-04"   # card id, or owner session + date; never empty
 #
-# No entries yet.
+[[exception]]
+id = "2026-12-dem-undo-accounting-r1"
+kind = "debt"
+zone = "device"
+max_rise = 7.0
+reason = "undo of the comma declarators of s10 commits 4d3fc55, b454d82 and cec79a5 (audit GAMING_AUDIT_2026-12-22, ACCOUNTING): one declarator per line again, so the 13 captured locals cpp@2 had stopped seeing count again (predictVelocity +3.5, generateGhosts +2.5, gatherWarmLambda +0.5)"
+approved = "Desk card health-accounting-undo, 2026-12-30"
