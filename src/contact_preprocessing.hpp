@@ -240,7 +240,8 @@ inline void gatherWarmLambda(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
   const Kokkos::View<unsigned long long*, CpMem> outKeys = out.keys;
   const Kokkos::View<float*, CpMem> outWarm = out.lambda;
   const Kokkos::View<float* [3], CpMem> outWarmT = out.lambdaT;
-  const Kokkos::View<float*, CpMem> outRestBank = out.restBank, outRestVPeak = out.restVPeak;
+  const Kokkos::View<float*, CpMem> outRestBank = out.restBank;
+  const Kokkos::View<float*, CpMem> outRestVPeak = out.restVPeak;
   CpExec space;
   Kokkos::parallel_for(
       "peclet::dem::gather_warm", Kokkos::RangePolicy<CpExec>(space, 0, numManifolds),

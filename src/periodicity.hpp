@@ -46,11 +46,16 @@ inline void generateGhosts(int numReal, int capacity, Domain dom, float skin,
                            const BodyState& bodies, const BodyPred& pred, Vi realIndices,
                            Kokkos::View<int, CpMem> topGhost, Vi gid = Vi{},
                            Kokkos::View<unsigned char*, CpMem> materialId = {}) {
-  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel;
-  const Vf invMass = bodies.invMass, scale = bodies.scale;
+  const V3 pos = bodies.pos;
+  const V3 vel = bodies.vel;
+  const V3 angVel = bodies.angVel;
+  const Vf invMass = bodies.invMass;
+  const Vf scale = bodies.scale;
   const V4 quat = bodies.quat;
   const Vi shapeId = bodies.shapeId;
-  const V3 posPred = pred.posPred, velPred = pred.velPred, angVelPred = pred.angVelPred;
+  const V3 posPred = pred.posPred;
+  const V3 velPred = pred.velPred;
+  const V3 angVelPred = pred.angVelPred;
   const V4 quatPred = pred.quatPred;
   using detail::st3;
   using detail::st4;

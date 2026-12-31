@@ -68,13 +68,19 @@ KOKKOS_INLINE_FUNCTION F3 spinAfterTorque(F4 q, F3 w, F3 invI, F3 torque, float 
 inline void predictVelocity(int n, const BodyState& bodies, const BodyPred& pred,
                             const BodyDelta& delta, F3 gravity, float dt, V3 extForce,
                             V3 extTorque) {
-  const V3 pos = bodies.pos, vel = bodies.vel, angVel = bodies.angVel,
-           invInertia = bodies.invInertia;
+  const V3 pos = bodies.pos;
+  const V3 vel = bodies.vel;
+  const V3 angVel = bodies.angVel;
+  const V3 invInertia = bodies.invInertia;
   const Vf invMass = bodies.invMass;
   const V4 quat = bodies.quat;
-  const V3 posPred = pred.posPred, velPred = pred.velPred, angVelPred = pred.angVelPred;
+  const V3 posPred = pred.posPred;
+  const V3 velPred = pred.velPred;
+  const V3 angVelPred = pred.angVelPred;
   const V4 quatPred = pred.quatPred;
-  const V3 deltaPos = delta.deltaPos, deltaVel = delta.deltaVel, deltaAngVel = delta.deltaAngVel;
+  const V3 deltaPos = delta.deltaPos;
+  const V3 deltaVel = delta.deltaVel;
+  const V3 deltaAngVel = delta.deltaAngVel;
   const V4 deltaQuat = delta.deltaQuat;
   const Vi constraintCounts = delta.constraintCounts;
   CpExec space;
