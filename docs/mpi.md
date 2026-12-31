@@ -76,9 +76,10 @@ face is not counted.
   reconciliations (ghost→owner reverse, then owner→ghost forward) and the `MPI_Allreduce(MAX)` on
   every adaptive-stop residual (a rank-local break would
   desynchronise the collective refreshes and deadlock). Persistent-contact pair keys are built from
-  **global ids**, so the ledger survives halo rebuilds and ownership migration, and `MigratePack`
-  carries each particle's slice of it across a rebalance. The force-based engine has the same shape
-  in `src/solve_driver_force.hpp` (`SoloForceHooks` / `MpiForceHooks`, Mindlin history keyed by gid).
+  **global ids**, so the ledger survives halo rebuilds and ownership migration: at a rebalance
+  `PairCarry` sends every pair after each of its bodies, however many a body has. The force-based
+  engine has the same shape in `src/solve_driver_force.hpp` (`SoloForceHooks` / `MpiForceHooks`,
+  Mindlin history keyed by gid).
 - **Periodicity:** cross-rank ghosts supply the wrap on *decomposed* axes; local periodic self-ghosts
   (the halo built with `includePeriodicSelf`) supply it on *undecomposed* periodic axes.
 

@@ -90,9 +90,6 @@ struct WarmPairEntry {
   float restBank;   // event-level (Poisson) restitution: remaining owed separation impulse
   float restVPeak;  // ... and the event's peak approach speed (> 0 = event active)
 };
-// Per-particle cap on carried pairs (sphere kissing number 12 + wall; lowest-weight entries are
-// dropped beyond it — a dropped entry only costs the receiving rank a cold warm-start there).
-inline constexpr int kWarmCarryMax = 14;
 
 // One force-engine (Hertz–Mindlin) per-pair history entry carried through an ownership migration:
 // the gid-based pair key, the Mindlin shear spring xi and the lagged patch stiffness snPair.
@@ -102,12 +99,48 @@ struct HertzPairEntry {
   float sn;
 };
 
+/// The kept per-pair state (`Entry`) on its way through an ownership migration: one entry per pair
+/// and locally owned endpoint, routed by the position of that body, so it arrives where the body
+/// does. Any number per body: a large body among small ones has far more than the 12 of equal
+/// spheres, and a pair left behind is missing on one of its two sides.
+template <class Entry>
+class PairCarry {
+  static_assert(std::is_trivially_copyable_v<Entry>);
+
+ public:
+  void add(const peclet::core::Vec<3>& bodyPos, const Entry& e) {
+    const auto* raw = reinterpret_cast<const char*>(&e);
+    pos_.push_back(bodyPos);
+    bytes_.insert(bytes_.end(), raw, raw + sizeof(Entry));
+  }
+  /// Collective, after the bodies have moved to the same decomposition. Leaves the entries of this
+  /// rank's bodies, sorted by key, each pair once.
+  std::vector<Entry> migrate(peclet::core::halo::ParticleMigrator<3>& mig) {
+    std::vector<Entry> got(mig.migrate(pos_, bytes_, sizeof(Entry)));
+    if (!got.empty())
+      std::memcpy(got.data(), bytes_.data(), bytes_.size());
+    // Entries come in arrival order. The copies of a pair are equal; ordering their bytes too keeps
+    // the result independent of that order if they ever are not.
+    std::sort(got.begin(), got.end(), [](const Entry& a, const Entry& b) {
+      return a.key != b.key ? a.key < b.key : std::memcmp(&a, &b, sizeof(Entry)) < 0;
+    });
+    got.erase(std::unique(got.begin(), got.end(),
+                          [](const Entry& a, const Entry& b) { return a.key == b.key; }),
+              got.end());
+    return got;
+  }
+
+ private:
+  std::vector<peclet::core::Vec<3>> pos_;
+  std::vector<char> bytes_;
+};
+
 // The committed per-particle state that defines a particle across steps — everything except its
 // position (which drives ownership and travels as the migrator's coordinate) and the predicted /
 // delta / ghost scratch the step rebuilds. This is the payload moved when a particle changes owner
-// during a load re-balance. POD => MPI_BYTE-copyable. Carries the particle's slice of the
-// persistent-contact ledger (each pair rides on BOTH locally owned endpoints; the unpack dedupes
-// by key) plus its grounded level, so a rebalance does not cold-restart the statics force
+// during a load re-balance. POD => MPI_BYTE-copyable. The particle's slice of
+// the persistent-contact ledger travels beside it (PairCarry: each pair rides on BOTH locally owned
+// endpoints), and its grounded level in it, so a rebalance does not cold-restart the statics force
 // network. After the move the pair's owner under the new topology (ContactOwnership) uses its
 // copy; a non-owner's copy is gathered but never applied or committed, and vanishes after one
 // substep.
@@ -119,15 +152,12 @@ struct MigratePack {
   float planeFric0, planeFric1;
   int gid;
   int srcRank;  // the sending rank: arrivals are re-ordered by it (see the file note)
-  unsigned char materialId, groundedLevel, numWarm, numHertz;
+  unsigned char materialId, groundedLevel;
   float orphan, orphanVPeak;  // Poisson orphan account rides with its body across ownership
   // External force / torque (a coupled run sets them before step_mpi; a drift migration inside
   // the call must carry them -- docs/contact_solve_framework.md §5.2).
   F3 extForce, extTorque;
-  WarmPairEntry warm[kWarmCarryMax];
-  // Force-engine (Hertz–Mindlin) history: the particle's slice of the cached pair list's Mindlin
-  // springs plus its per-(particle, wall) shear history + lagged wall patch stiffness.
-  HertzPairEntry hertz[kWarmCarryMax];
+  // Force-engine (Hertz–Mindlin) per-(particle, wall) shear history + lagged wall patch stiffness.
   float hertzXiWall[Particles::kHertzMaxWalls][3];
   float hertzSnWall[Particles::kHertzMaxWalls];
 };
@@ -1598,18 +1628,10 @@ class ParticleHalo {
   // Weighted re-decompose by particle count (the equal-cell ORB imbalances as particles cluster)
   // and migrate owners. dec_ updated in place; mig_ points to it. Returns the new owned count.
   int rebalance(Particles& P) {
-    std::vector<peclet::core::Vec<3>> pos;
-    std::vector<char> payload;
-    packState(P, pos, payload);
+    MigrationLoad load = packState(P);
     const std::size_t newN = peclet::core::halo::rebalanceByParticleCount(
-        dec_, mig_, pos, payload, sizeof(MigratePack), comm_);
-    orderArrivalsBySource(pos, payload, newN);
-    if ((int)newN > P.capacity)
-      throw std::runtime_error("ParticleHalo::rebalance: owned overflow -- rank received " +
-                               std::to_string(newN) + " particles, capacity " +
-                               std::to_string(P.capacity));
-    unpackState(P, pos, payload, newN);
-    return (int)newN;
+        dec_, mig_, load.pos, load.payload, sizeof(MigratePack), comm_);
+    return landMigration(P, load, newN, "rebalance");
   }
   /// Move every owned particle to the rank whose CURRENT block contains its (wrapped) position:
   /// rebalance() without the ORB re-init (docs/contact_solve_framework.md §5.2). Collective. The
@@ -1618,18 +1640,9 @@ class ParticleHalo {
   /// Same pack / migrate / canonical srcRank order / unpack path as migrateTo; forces a topology
   /// rebuild.
   int migrateToBlocks(Particles& P) {
-    std::vector<peclet::core::Vec<3>> pos;
-    std::vector<char> payload;
-    packState(P, pos, payload);
-    const std::size_t newN = mig_.migrate(pos, payload, sizeof(MigratePack));
-    orderArrivalsBySource(pos, payload, newN);
-    if ((int)newN > P.capacity)
-      throw std::runtime_error("ParticleHalo::migrateToBlocks: owned overflow -- rank received " +
-                               std::to_string(newN) + " particles, capacity " +
-                               std::to_string(P.capacity));
-    unpackState(P, pos, payload, newN);
-    haveTopo_ = false;
-    return (int)newN;
+    MigrationLoad load = packState(P);
+    const std::size_t newN = mig_.migrate(load.pos, load.payload, sizeof(MigratePack));
+    return landMigration(P, load, newN, "migrateToBlocks");
   }
   /// This rank's block in physical coordinates, plus the periodic box lengths (0 on a
   /// non-periodic axis): the drift vote's distance-to-block (§5.1).
@@ -1662,20 +1675,12 @@ class ParticleHalo {
   // BlockDecomposer the flow solver redistributes onto). Pure ownership move — counts/state
   // conserved. Must be called at a step boundary. No-op-safe at np=1.
   int migrateTo(Particles& P, const peclet::core::decomp::BlockDecomposer<3>& newDec) {
-    std::vector<peclet::core::Vec<3>> pos;
-    std::vector<char> payload;
-    packState(P, pos, payload);
+    MigrationLoad load = packState(P);
     dec_ =
         newDec;  // in place: mig_ still points at dec_; mig_.migrate() sends to dec_.ownerOf(...)
     colorBand_ = -1.0;  // the rank colouring follows the decomposition (§1.4)
-    const std::size_t newN = mig_.migrate(pos, payload, sizeof(MigratePack));
-    orderArrivalsBySource(pos, payload, newN);
-    if ((int)newN > P.capacity)
-      throw std::runtime_error("ParticleHalo::migrateTo: owned overflow -- rank received " +
-                               std::to_string(newN) + " particles, capacity " +
-                               std::to_string(P.capacity));
-    unpackState(P, pos, payload, newN);
-    return (int)newN;
+    const std::size_t newN = mig_.migrate(load.pos, load.payload, sizeof(MigratePack));
+    return landMigration(P, load, newN, "migrateTo");
   }
   // Migrate onto the weighted ORB of per-cell weights `w` (global x-fastest, matching the ORB
   // grid). The Lagrangian half of the co-rebalance: dem builds the SAME deterministic partition
@@ -1699,6 +1704,28 @@ class ParticleHalo {
   }
 
  private:
+  // What a migration moves: the bodies' positions and MigratePack records, and the pairs they keep.
+  struct MigrationLoad {
+    std::vector<peclet::core::Vec<3>> pos;
+    std::vector<char> payload;
+    PairCarry<WarmPairEntry> warm;
+    PairCarry<HertzPairEntry> hertz;
+  };
+  // The bodies have been sent to the owners under dec_: bring their pairs after them and take
+  // everything into the SoA. Collective; returns the new owned count.
+  int landMigration(Particles& P, MigrationLoad& load, std::size_t newN, const char* who) {
+    orderArrivalsBySource(load.pos, load.payload, newN);
+    const std::vector<WarmPairEntry> warm = load.warm.migrate(mig_);
+    const std::vector<HertzPairEntry> hertz = load.hertz.migrate(mig_);
+    if ((int)newN > P.capacity)
+      throw std::runtime_error("ParticleHalo::" + std::string(who) +
+                               ": owned overflow -- rank received " + std::to_string(newN) +
+                               " particles, capacity " + std::to_string(P.capacity));
+    unpackState(P, load.pos, load.payload, newN);
+    unpackWarmLedger(P, warm);
+    unpackHertzLedger(P, hertz);
+    return (int)newN;
+  }
   // Download the committed state and pack each owned particle's record (position drives
   // ownership; the rest is the payload); gidToLocal maps each gid to its local index.
   std::vector<MigratePack> packParticleRecords(
@@ -1764,97 +1791,56 @@ class ParticleHalo {
       m.orphanVPeak = h_ovp(i);
       m.extForce = F3{h_ef(i, 0), h_ef(i, 1), h_ef(i, 2)};
       m.extTorque = F3{h_et(i, 0), h_et(i, 1), h_et(i, 2)};
-      m.numWarm = 0;
       gidToLocal.emplace(static_cast<unsigned>(h_gid(i)), i);
     }
     return packs;
   }
-  // Distribute the previous-substep converged ledger onto its endpoint particles: each pair
-  // rides on BOTH locally-owned endpoints (after the move either endpoint's new rank may own the
-  // pair; the unpack dedupes by key). Beyond kWarmCarryMax the lowest-|impulse| entry is
-  // evicted — a dropped pair merely warm-starts cold on the receiving rank.
-  static void carryWarmLedger(const Particles& P, std::vector<MigratePack>& packs,
+  // Give the pair of `e` to each of its locally owned endpoints: after the move either endpoint's
+  // new rank may own the pair, or need its own copy (PairCarry keeps one per pair).
+  template <class Entry>
+  static void carryPair(PairCarry<Entry>& carry, const Entry& e,
+                        const std::vector<peclet::core::Vec<3>>& pos,
+                        const std::unordered_map<unsigned, int>& gidToLocal) {
+    // The lower half of a wall contact's key is 0xFFFFFFFF, no body's gid.
+    for (const unsigned long long gid : {e.key >> 32, e.key & 0xFFFFFFFFull})
+      if (auto it = gidToLocal.find(static_cast<unsigned>(gid)); it != gidToLocal.end())
+        carry.add(pos[(std::size_t)it->second], e);
+  }
+  // The previous substep's converged ledger (warm start, Coulomb bound, Poisson bank).
+  static void carryWarmLedger(const Particles& P, MigrationLoad& load,
                               const std::unordered_map<unsigned, int>& gidToLocal) {
-    if (P.prevPairCount > 0) {
-      const int pc = P.prevPairCount;
-      // Full-view mirrors (not row-range subviews): a row range of a LayoutLeft float*[3] view is
-      // non-contiguous, and a device->host deep_copy of it has no copy mechanism on CUDA.
-      auto h_k = Kokkos::create_mirror_view(P.prevPairKeys);
-      auto h_l = Kokkos::create_mirror_view(P.prevLambda);
-      auto h_lt = Kokkos::create_mirror_view(P.prevLambdaT);
-      auto h_pi = Kokkos::create_mirror_view(P.prevPosImpulse);
-      auto h_rb = Kokkos::create_mirror_view(P.prevRestBank);
-      auto h_rv = Kokkos::create_mirror_view(P.prevRestVPeak);
-      Kokkos::deep_copy(h_k, P.prevPairKeys);
-      Kokkos::deep_copy(h_l, P.prevLambda);
-      Kokkos::deep_copy(h_lt, P.prevLambdaT);
-      Kokkos::deep_copy(h_pi, P.prevPosImpulse);
-      Kokkos::deep_copy(h_rb, P.prevRestBank);
-      Kokkos::deep_copy(h_rv, P.prevRestVPeak);
-      auto attach = [&](int i, const WarmPairEntry& e, float w) {
-        MigratePack& m = packs[(std::size_t)i];
-        if (m.numWarm < kWarmCarryMax) {
-          m.warm[m.numWarm++] = e;
-          return;
-        }
-        int worst = 0;
-        float worstW = 1e30f;
-        for (int s = 0; s < kWarmCarryMax; ++s) {
-          const float ws = std::fabs(m.warm[s].lambda) + std::fabs(m.warm[s].posImpulse);
-          if (ws < worstW) {
-            worstW = ws;
-            worst = s;
-          }
-        }
-        if (w > worstW)
-          m.warm[worst] = e;
-      };
-      for (int e = 0; e < pc; ++e) {
-        const unsigned long long k = h_k(e);
-        if (k == ~0ull)
-          continue;
-        WarmPairEntry we;
-        we.key = k;
-        we.lambda = h_l(e);
-        we.lambdaT[0] = h_lt(e, 0);
-        we.lambdaT[1] = h_lt(e, 1);
-        we.lambdaT[2] = h_lt(e, 2);
-        we.posImpulse = h_pi(e);
-        we.restBank = h_rb(e);
-        we.restVPeak = h_rv(e);
-        if (we.lambda == 0.0f && we.posImpulse == 0.0f && we.lambdaT[0] == 0.0f &&
-            we.lambdaT[1] == 0.0f && we.lambdaT[2] == 0.0f && we.restBank == 0.0f)
-          continue;  // dead entry: carrying it only evicts live ones
-        const float w = std::fabs(we.lambda) + std::fabs(we.posImpulse) + std::fabs(we.restBank);
-        const unsigned hi = static_cast<unsigned>(k >> 32);
-        const unsigned lo = static_cast<unsigned>(k & 0xFFFFFFFFu);
-        if (auto it = gidToLocal.find(hi); it != gidToLocal.end())
-          attach(it->second, we, w);
-        if (lo != 0xFFFFFFFFu)
-          if (auto it = gidToLocal.find(lo); it != gidToLocal.end())
-            attach(it->second, we, w);
-      }
-    }
-  }
-  // The size of a carried shear spring: decides which entries stay when a body has too many.
-  static float springSize(const HertzPairEntry& e) {
-    return std::fabs(e.xi[0]) + std::fabs(e.xi[1]) + std::fabs(e.xi[2]);
-  }
-  static void attachHertz(MigratePack& m, const HertzPairEntry& e) {
-    if (m.numHertz < kWarmCarryMax) {
-      m.hertz[m.numHertz++] = e;
+    if (P.prevPairCount == 0)
       return;
+    const auto host = [](const auto& v) {
+      return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), v);
+    };
+    // Whole views, not row ranges: a row range of a LayoutLeft float*[3] view is non-contiguous,
+    // and a device->host deep_copy of it has no copy mechanism on CUDA.
+    const auto key = host(P.prevPairKeys);
+    const auto lambda = host(P.prevLambda);
+    const auto lambdaT = host(P.prevLambdaT);
+    const auto posImpulse = host(P.prevPosImpulse);
+    const auto bank = host(P.prevRestBank);
+    const auto vPeak = host(P.prevRestVPeak);
+    for (int e = 0; e < P.prevPairCount; ++e) {
+      WarmPairEntry we{};  // padding zeroed: the bytes are compared
+      we.key = key(e);
+      we.lambda = lambda(e);
+      for (int c = 0; c < 3; ++c)
+        we.lambdaT[c] = lambdaT(e, c);
+      we.posImpulse = posImpulse(e);
+      we.restBank = bank(e);
+      we.restVPeak = vPeak(e);
+      const bool dead = we.lambda == 0.0f && we.posImpulse == 0.0f && we.lambdaT[0] == 0.0f &&
+                        we.lambdaT[1] == 0.0f && we.lambdaT[2] == 0.0f && we.restBank == 0.0f;
+      if (we.key != ~0ull && !dead)
+        carryPair(load.warm, we, load.pos, gidToLocal);
     }
-    HertzPairEntry* worst = std::min_element(
-        m.hertz, m.hertz + kWarmCarryMax,
-        [](const auto& a, const auto& b) { return springSize(a) < springSize(b); });
-    if (springSize(e) > springSize(*worst))
-      *worst = e;
   }
-  // Force-engine (Hertz–Mindlin) history (keys are gid-based). Pack the pairs of the live list onto
-  // their locally-owned endpoints; without a list (a second migration before the next step) those
-  // the last migration left in the hertzPrev store.
-  static void carryHertzLedger(const Particles& P, std::vector<MigratePack>& packs,
+  // Force-engine (Hertz–Mindlin) history (keys are gid-based): the pairs of the live list; without
+  // a list (a second migration before the next step) those the last migration left in the
+  // hertzPrev store.
+  static void carryHertzLedger(const Particles& P, MigrationLoad& load,
                                const std::unordered_map<unsigned, int>& gidToLocal) {
     const bool live = P.hertzNumPairs >= 0;
     const int hn = live ? P.hertzNumPairs : P.hertzPrevCount;
@@ -1868,11 +1854,9 @@ class ParticleHalo {
                                                         live ? P.hertzSnPair : P.hertzPrevSn);
     for (int e = 0; e < hn; ++e) {
       const HertzPairEntry he{keys(e), {xi(e, 0), xi(e, 1), xi(e, 2)}, sn(e)};
-      if (springSize(he) == 0.0f && he.sn == 0.0f)
-        continue;  // open / historyless pair: nothing worth carrying
-      for (const unsigned long long gid : {he.key >> 32, he.key & 0xFFFFFFFFull})
-        if (auto it = gidToLocal.find(static_cast<unsigned>(gid)); it != gidToLocal.end())
-          attachHertz(packs[(std::size_t)it->second], he);
+      const bool open = he.xi[0] == 0.0f && he.xi[1] == 0.0f && he.xi[2] == 0.0f && he.sn == 0.0f;
+      if (!open)
+        carryPair(load.hertz, he, load.pos, gidToLocal);
     }
   }
   // Force-engine (Hertz–Mindlin) wall history: each particle's wall-history slots, verbatim.
@@ -1892,21 +1876,21 @@ class ParticleHalo {
       }
   }
   // Download the committed state and pack it (position drives ownership; the rest is the payload).
-  // Each particle also carries its slice of the persistent-contact ledger (see MigratePack).
-  void packState(Particles& P, std::vector<peclet::core::Vec<3>>& pos, std::vector<char>& payload) {
+  // Each particle's slice of the persistent-contact ledgers travels beside it (PairCarry).
+  MigrationLoad packState(Particles& P) {
     const int no = P.numReal;
+    MigrationLoad load;
     std::unordered_map<unsigned, int> gidToLocal;
-    std::vector<MigratePack> packs = packParticleRecords(P, pos, payload, gidToLocal);
-    carryWarmLedger(P, packs, gidToLocal);
-    carryHertzLedger(P, packs, gidToLocal);
+    std::vector<MigratePack> packs = packParticleRecords(P, load.pos, load.payload, gidToLocal);
+    carryWarmLedger(P, load, gidToLocal);
+    carryHertzLedger(P, load, gidToLocal);
     packWallHistory(P, packs, no);
     for (int i = 0; i < no; ++i)
-      std::memcpy(&payload[(std::size_t)i * sizeof(MigratePack)], &packs[(std::size_t)i],
+      std::memcpy(&load.payload[(std::size_t)i * sizeof(MigratePack)], &packs[(std::size_t)i],
                   sizeof(MigratePack));
+    return load;
   }
-  // Unpack the migrated particles back into the SoA [0,newN) and upload; rebuild the rank's
-  // persistent-contact ledger (prevPairKeys sorted + aligned impulse stores) from the union of the
-  // arriving particles' carried slices.
+  // Unpack the migrated particles back into the SoA [0,newN) and upload.
   void unpackState(Particles& P, const std::vector<peclet::core::Vec<3>>& pos,
                    const std::vector<char>& payload, std::size_t newN) {
     auto h_pos = Kokkos::create_mirror_view(P.pos);
@@ -1930,10 +1914,6 @@ class ParticleHalo {
     auto h_et = Kokkos::create_mirror_view(P.extTorque);
     Kokkos::deep_copy(h_ef, P.extForce);
     Kokkos::deep_copy(h_et, P.extTorque);
-    std::vector<WarmPairEntry> ledger;
-    ledger.reserve(newN * 4);
-    std::vector<HertzPairEntry> hertzLedger;
-    hertzLedger.reserve(newN * 4);
     auto h_xw = Kokkos::create_mirror_view(P.hertzXiWall);
     auto h_sw = Kokkos::create_mirror_view(P.hertzSnWall);
     Kokkos::deep_copy(h_xw, P.hertzXiWall);  // slots past newN keep defined values on CUDA mirrors
@@ -1974,10 +1954,6 @@ class ParticleHalo {
       h_et((int)i, 0) = m.extTorque.x;
       h_et((int)i, 1) = m.extTorque.y;
       h_et((int)i, 2) = m.extTorque.z;
-      for (int s = 0; s < (int)m.numWarm && s < kWarmCarryMax; ++s)
-        ledger.push_back(m.warm[s]);
-      for (int s = 0; s < (int)m.numHertz && s < kWarmCarryMax; ++s)
-        hertzLedger.push_back(m.hertz[s]);
       for (int wi = 0; wi < Particles::kHertzMaxWalls; ++wi) {
         const int slot = (int)i * Particles::kHertzMaxWalls + wi;
         h_xw(slot, 0) = m.hertzXiWall[wi][0];
@@ -2004,15 +1980,23 @@ class ParticleHalo {
     Kokkos::deep_copy(P.extForce, h_ef);
     Kokkos::deep_copy(P.extTorque, h_et);
 
-    // Ledger rebuild: sort by key, dedupe (a pair arrives once per locally-received endpoint; the
-    // duplicates carry identical values), clamp to the store capacity, upload sorted + aligned —
-    // exactly the layout the warm-start gather's binary search expects.
-    std::sort(ledger.begin(), ledger.end(),
-              [](const WarmPairEntry& a, const WarmPairEntry& b) { return a.key < b.key; });
-    ledger.erase(
-        std::unique(ledger.begin(), ledger.end(),
-                    [](const WarmPairEntry& a, const WarmPairEntry& b) { return a.key == b.key; }),
-        ledger.end());
+    // Force-engine wall history: verbatim per (new local index, wall).
+    Kokkos::deep_copy(P.hertzXiWall, h_xw);
+    Kokkos::deep_copy(P.hertzSnWall, h_sw);
+
+    P.numReal = (int)newN;
+    P.numParticles = (int)newN;
+    // The cached owner<->ghost topology (sendIdx, selfIdx, refPos_) is slot-indexed over the
+    // PRE-migration owned set. Reusing it is still sound when every slot's new occupant lies within
+    // the skin of that slot's build position (the displacement check is per slot, and every forward
+    // re-packs the occupant's full state, gid included), but that is an accident of where the
+    // arrivals land, not an invariant of the migration -- so drop it and let the next gather()
+    // rebuild. A migration already pays a host round trip; the rebuild adds one NBX round.
+    haveTopo_ = false;
+  }
+  // Rebuild the persistent-contact ledger: clamp to the store capacity, upload sorted + aligned —
+  // exactly the layout the warm-start gather's binary search expects.
+  static void unpackWarmLedger(Particles& P, const std::vector<WarmPairEntry>& ledger) {
     const int nl = std::min<int>((int)ledger.size(), (int)P.prevPairKeys.extent(0));
     {
       auto hk = Kokkos::create_mirror_view(P.prevPairKeys);
@@ -2045,21 +2029,12 @@ class ParticleHalo {
       Kokkos::deep_copy(P.prevRestVPeak, hrv);
     }
     P.prevPairCount = nl;
-
-    // Force-engine history rebuild: wall slots verbatim per (new local index, wall); the pair
-    // ledger sorted + deduped into the hertzPrev store (the exact layout hertzRebuildPairs'
-    // key-carry binary search expects), and the cached pair LIST invalidated — local pair slots
-    // reference pre-migration indices, so the next force step must rebuild (and re-gathers the
-    // halo then). A fresh rank may never have allocated the prev store: size it here.
-    Kokkos::deep_copy(P.hertzXiWall, h_xw);
-    Kokkos::deep_copy(P.hertzSnWall, h_sw);
-    std::sort(hertzLedger.begin(), hertzLedger.end(),
-              [](const HertzPairEntry& a, const HertzPairEntry& b) { return a.key < b.key; });
-    hertzLedger.erase(std::unique(hertzLedger.begin(), hertzLedger.end(),
-                                  [](const HertzPairEntry& a, const HertzPairEntry& b) {
-                                    return a.key == b.key;
-                                  }),
-                      hertzLedger.end());
+  }
+  // Force-engine history rebuild: the pairs into the hertzPrev store (the exact layout
+  // hertzRebuildPairs' key-carry binary search expects), and the cached pair LIST invalidated —
+  // local pair slots reference pre-migration indices, so the next force step must rebuild (and
+  // re-gathers the halo then). A fresh rank may never have allocated the prev store: size it here.
+  static void unpackHertzLedger(Particles& P, const std::vector<HertzPairEntry>& hertzLedger) {
     const int nh = (int)hertzLedger.size();
     P.growHertzHistory(nh);
     if (nh > 0) {
@@ -2082,16 +2057,6 @@ class ParticleHalo {
     }
     P.hertzPrevCount = nh;
     P.hertzNumPairs = -1;
-
-    P.numReal = (int)newN;
-    P.numParticles = (int)newN;
-    // The cached owner<->ghost topology (sendIdx, selfIdx, refPos_) is slot-indexed over the
-    // PRE-migration owned set. Reusing it is still sound when every slot's new occupant lies within
-    // the skin of that slot's build position (the displacement check is per slot, and every forward
-    // re-packs the occupant's full state, gid included), but that is an accident of where the
-    // arrivals land, not an invariant of the migration -- so drop it and let the next gather()
-    // rebuild. A migration already pays a host round trip; the rebuild adds one NBX round.
-    haveTopo_ = false;
   }
 
  public:
