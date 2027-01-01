@@ -60,15 +60,21 @@ struct ImpulseFriction {
       return;
     const F3 vB = j.b.slot >= 0 ? pointVelocity(j.b) : j.wallVel;
     const F3 v = sub3(pointVelocity(j.a), vB);
-    const F3 vt = sub3(v, scale3(j.normal, dot3(v, j.normal)));
+    // The normal part goes out twice: the first time leaves the rounding of v, and where the
+    // contact point almost sticks that is most of vt, along n. Its direction would be noise.
+    const F3 v1 = sub3(v, scale3(j.normal, dot3(v, j.normal)));
+    const F3 vt = sub3(v1, scale3(j.normal, dot3(v1, j.normal)));
     const float speed = Kokkos::sqrt(dot3(vt, vt));
     if (speed <= 0.0f)
       return;
     // The 2 x 2 response in the tangent plane: t along the sliding, s across it. `tilt` is zero for
     // spheres; a body with unequal moments also starts to slide sideways.
     const F3 t = scale3(vt, 1.0f / speed), s = cross3v(j.normal, t);
+    const float across = response(j, s, s);
+    if (!(across > 0.0f))  // exactly no sliding: vt is rounding along n and s is zero
+      return;
     const float cross = response(j, s, t);
-    const float tilt = cross / response(j, s, s);
+    const float tilt = cross / across;
     const float along = speed / (response(j, t, t) - tilt * cross);
     const float stop = along * Kokkos::sqrt(1.0f + tilt * tilt);  // size of the full impulse
     const F3 impulse = scale3(sub3(scale3(s, tilt), t), along * Kokkos::fmin(1.0f, bound / stop));

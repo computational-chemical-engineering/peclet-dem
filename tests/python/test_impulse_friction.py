@@ -8,6 +8,7 @@ of one collision was 0.64 to 5.9 times the right one, depending on the gap at th
 
 Each scene holds many independent impacts, far apart.
 """
+import functools
 import itertools
 
 import numpy as np
@@ -184,9 +185,10 @@ def test_friction_of_a_material_pair_alone():
     assert j[1] == pytest.approx(0.2 * j[0], rel=0.02)
 
 
-def _solid(sdf, half, resolution):
-    b = 1.15 * np.asarray(half)
-    return build_particle(sdf, (tuple(-b), tuple(b)), resolution=resolution, density=1.0, target_shell_points=2000)
+def _set_shape(s, sh):
+    s.set_sdf_shape(np.asfortranarray(sh.grid, dtype=np.float32), tuple(map(float, sh.origin)),
+                    tuple(map(float, sh.spacing)), _f32(sh.shell), tuple(map(float, sh.inv_inertia_unit)),
+                    float(sh.bounding_radius))
 
 
 AXES = np.array([0.5, 0.35, 0.25])
@@ -202,6 +204,14 @@ def _cube(p):
     return np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(1), 0.0)
 
 
+@functools.lru_cache(maxsize=None)
+def _solid(shape, resolution=None, points=2000):
+    sdf, half, usual = {"ellipsoid": (_ellipsoid, AXES, 96), "cube": (_cube, np.full(3, 0.4), 64)}[shape]
+    b = 1.15 * half
+    return build_particle(sdf, (tuple(-b), tuple(b)), resolution=resolution or usual, density=1.0,
+                          target_shell_points=points)
+
+
 @pytest.mark.parametrize("shape", ["ellipsoid", "cube"])
 @pytest.mark.parametrize("mu,slides", [(0.05, True), (5.0, False)])
 def test_shapes_rub_at_the_contact_point(shape, mu, slides):
@@ -209,15 +219,13 @@ def test_shapes_rub_at_the_contact_point(shape, mu, slides):
     impulse about the one contact point, which is known from the shape. With little friction the tangential part is
     mu times the normal part, against the sliding; with much friction the contact point stands still."""
     from scipy.spatial.transform import Rotation
-    sh = (_solid(_ellipsoid, AXES, 96) if shape == "ellipsoid" else _solid(_cube, [0.4] * 3, 64))
+    sh = _solid(shape)
     turn = Rotation.from_euler("xyz", [35.0, 25.0, 15.0], degrees=True)
     down = turn.inv().apply([0.0, 0.0, -1.0])
     low = AXES**2 * down / np.linalg.norm(AXES * down) if shape == "ellipsoid" else 0.4 * np.sign(down)
     arm = turn.apply(low)
     s = dem.Simulation(4)
-    s.set_sdf_shape(np.asfortranarray(sh.grid, dtype=np.float32), tuple(map(float, sh.origin)),
-                    tuple(map(float, sh.spacing)), _f32(sh.shell), tuple(map(float, sh.inv_inertia_unit)),
-                    float(sh.bounding_radius))
+    _set_shape(s, sh)
     s.set_domain((-4.0,) * 3, (4.0,) * 3)
     s.set_periodic(False, False, False)
     s.add_plane(ZERO, (0.0, 0.0, 1.0))
@@ -247,6 +255,53 @@ def test_shapes_rub_at_the_contact_point(shape, mu, slides):
         assert j[:2] @ before < -0.9 * np.linalg.norm(j[:2]) * np.linalg.norm(before)
     else:
         assert across < mu and slip < 0.02 * np.linalg.norm(v0[:2])
+
+
+def _pressed_cubes(pulls, sh, steps):
+    """Cubes on a plane, far apart, no gravity: each pressed by an external force of 9.81 per mass and pulled sideways
+    by its own part of that, friction 0.3, restitution 0. Returns velocities, spins and displacements after the steps."""
+    n = len(pulls)
+    s = dem.Simulation(n + 4)
+    _set_shape(s, sh)
+    s.set_domain((-5.0,) * 3, (25.0,) * 3)
+    s.set_periodic(False, False, False)
+    s.add_plane(ZERO, (0.0, 0.0, 1.0))
+    start = _f32([[5.0 * (k // 5), 2.0 * (k % 5), 0.4] for k in range(n)])
+    s.set_positions(start)
+    s.set_inv_mass(_f32(np.ones(n)))
+    s.set_material_params(0.0, 0.0, 0.3)
+    s.set_gravity(ZERO)
+    s.set_external_forces(_f32([[p * 9.81, 0.0, -9.81] for p in pulls]))
+    s.set_dt(1e-3)
+    s.set_solver_iterations(20, 30)
+    s.step(steps)
+    return *_state(s, n), _np(s.get_positions())[:n, :3] - start
+
+
+@pytest.mark.parametrize("pull", [0.28, 0.35, 0.50])
+def test_a_cube_pressed_by_an_external_force(pull):
+    """A contact that lasts, for one second. The cube rests up to a pull of 0.3; above it slides with the rest of the
+    pull. Up to 1.1.0 it stuck far above 0.3: speed 0.003 at 0.35 (right: 0.490), 0.16 at 0.50 (right: 1.962)."""
+    v, w, moved = (a[0] for a in _pressed_cubes([pull], _solid("cube"), 1000))
+    want = max(0.0, pull - 0.3) * 9.81
+    print(f"pull {pull}: speed {v[0]:.4f} (exact {want:.4f}), moved up {moved[2]:.1e}, spin {np.abs(w).max():.1e}")
+    assert v[0] == pytest.approx(want, abs=0.02)
+    assert abs(moved[2]) < 1e-3 and np.abs(w).max() < 0.05
+
+
+@pytest.mark.parametrize("resolution,points", [(64, 2000), (48, 600)])
+def test_a_sticking_contact_stays_finite(resolution, points):
+    """14 cubes pulled at less than the friction, 2000 steps. The iterations bring the sliding of the contact point down
+    to the rounding of the velocity and sometimes to exactly zero; it then has no direction. The first version of this
+    friction law divided by zero there, and a cube became NaN after some hundred steps. At rest: no cube moves by more
+    than 1e-3. The speed of one moment is larger, because a cube rocks a little about the one contact point of its
+    face, by 2e-3 to 4e-3 (the force adds 1e-2 per step)."""
+    pulls = [0.05, 0.07, 0.10, 0.12, 0.15, 0.17, 0.20, 0.22, 0.24, 0.25, 0.26, 0.27, 0.28, 0.29]
+    v, w, moved = _pressed_cubes(pulls, _solid("cube", resolution, points), 2000)
+    print(f"grid {resolution}: largest speed {np.abs(v).max():.1e}, spin {np.abs(w).max():.1e}, moved by "
+          f"{np.abs(moved).max():.1e}, NaN {int(np.isnan(v).any(1).sum())} of {len(pulls)}")
+    assert np.isfinite(v).all() and np.isfinite(w).all() and np.isfinite(moved).all()
+    assert np.abs(moved).max() < 1e-3 and np.abs(v).max() < 1e-2
 
 
 def _gas(m, mu, e, seed=3):
