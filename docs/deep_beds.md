@@ -90,13 +90,18 @@ one third full, 0.2 rad per time: angle of the center of mass / mean speed (24 r
 - A strong external force can keep a bed bouncing as one block (rule 2 knows gravity only): 20 layers, 12
   wide, pressed on a ceiling with net 3 weights move at 0.65 to 0.73, with net 1 weight at 0.24 to 0.31 (2
   starts each; 6 wide they rest). Before: 6.1 at net 3 weights, grains 1.1 to 1.3 d inside each other.
-- **Mass ratio of 100 and more between touching grains (open).** The one-sided pass can push a heavy
-  grain against a light one below it that still rises, and the next warm start throws the light one. 5 beds
-  each, sleeping on: 20 % of the grains 100 times heavier, 1 or 2 of 720 grains leave the box in 4 beds;
-  two sizes, radius ratio 5, one bed of 5 blew up at dt 0.005 (18 times the speed of free fall), none at
-  0.0025 (up to 1.9 times, 2 grains out). Sleeping off: at most 2.0 times, one grain out, but the beds are
-  not at rest after 7.5 to 20 time units (mean speed 0.01 to 0.25). 1.1.0 is worse. Up to a ratio of 37
-  (radius ratio 3.3, or 30 times heavier) no fault, with and without sleeping.
+- **Grains of very different weight.** With friction and sleeping on no bed blew up or lost a grain up to a
+  mass ratio of 94 (radius ratio 4.5) and up to 20 % of the grains 70 times heavier (4 starts each). The
+  first blow-up comes at a radius ratio of 5 (mass ratio 125), in 1 bed of 4 to 5 at dt 0.005, at 17 times
+  the speed of free fall; with 20 % of the grains 100 times heavier 1 or 2 of 720 grains leave the box in
+  some beds (**open**: the one-sided pass can push a heavy grain against a light one below it that still
+  rises, and the next warm start throws the light one). Sleeping off: at most 2.0 times, but from about 30
+  times heavier on the beds do not come to rest (mean speed 0.01 to 0.25). 1.1.0 is worse in all of this.
+- **Without friction** beds of different weights do not come to rest, from a mass ratio of 3 on, sleeping on
+  or off (mean speed 0.04 to 0.51; equal grains 0.005); at 30 times heavier up to 1.6 times the speed of
+  free fall, one grain out. A friction of 0.05 is enough. 1.1.0 does the same.
+- **Cubes of two sizes** (ratio 3) can fall asleep while they overlap: 0.08 to 0.09 of the large one in 2 beds
+  of 4; with `set_sleeping(False)` at most 0.005 (1.1.0: 0.20 to 0.24).
 - **Sleeping** can freeze a free stack that should fall: 10 x 10 x 4 grains without walls, 399 of 400
   asleep and standing (1 start); with `set_sleeping(False)` it falls.
 - At friction 0 a deep bed holds but does not rest (speed 0.3 to 0.5, 3 starts).
