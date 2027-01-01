@@ -282,21 +282,24 @@ mass-split M under MPI):
 - **Friction.** In the PGS path the Coulomb cone is inside the sweep, bounded by
   $\mu\,($velocity-impulse channel $+$ position-channel load$)$; the position-channel carry
   (`commitPosImpulse`, end of the step) is what keeps stick from leaking in a jostled bed.
-  Outside it (no gravity, or the Jacobi A/B) the legacy four-kernel cluster of
-  `src/solver_friction.hpp` runs instead: `computePlaneLoad` (one-shot wall normal load),
-  `accumulateNormalImpulse` (body-body force-chain load), `countFrictionContacts` and a
-  single count-averaged, Coulomb-clamped `solveContactFriction` sweep — a raw sync,
-  unaffected by the copies framework, that runs after the phase's own reconciliation on settled
-  state. A frictional **wall** drives friction even when the body-body material is frictionless;
-  the default body-body material is frictionless. Every per-contact velocity computation in this
-  legacy pass acts at the contact's single midpoint (`rA_mid`/`rB_mid`, the same arms the manifold
-  path already used), not the two surface points: applying $\pm J_t$ at two different points
-  created a spurious couple `dist · n × J_t` (measured ratio 1.000 before the fix), which broke
-  angular momentum and changes every `g = 0` run with body–body friction. It also rotates the
-  inverse inertia to the world frame ($R\,\mathbf{I}^{-1}\,R^T$) before applying a torque, instead
-  of using the body-frame tensor directly — the earlier form changed a hand-worked ring–ring
-  impulse's angular momentum by 32 % of the applied torque, against 4.5e-11 after the fix; an
-  isotropy guard skips the rotation for isotropic inertia, so spheres stay byte-identical.
+  Without gravity the one-shot fires one normal impulse $J_n$ per approaching pair (restitution
+  included), and the friction belongs to that impulse (`ImpulseFriction`, `src/solver_friction.hpp`):
+  $\mathbf J_t = -\min(1,\ \mu J_n / |K^{-1}\mathbf v_t|)\,K^{-1}\mathbf v_t$, in the same visit, at the
+  same contact point, equal and opposite, with its torque. $\mathbf v_t$ is the sliding velocity of
+  the contact point after the normal impulse and $K$ the $2\times2$ response of that velocity to a
+  tangential impulse; $K^{-1}\mathbf v_t$ stops the sliding. For spheres this is the rigid-body result
+  of an instantaneous impact. A pair that does not fire gets no friction, whatever its gap, and the
+  energy never rises. Walls: the same, relative to the surface velocity of the wall. The tangential
+  restitution is not used without gravity. Gates: `tests/python/test_impulse_friction.py`,
+  `tests/python/mpi/test_impulse_friction_mpi.py`. Up to 1.1.0 a separate pass took the bound from
+  every listed pair in every iteration, touching or not, without the restitution: 0.64 to 5.9 times
+  the right impulse in one collision, depending on the gap at the start of the step.
+  The Jacobi A/B keeps that pass (`computePlaneLoad`, `accumulateNormalImpulse`,
+  `countFrictionContacts`, `solveContactFriction`): one count-averaged sweep on settled state, a raw
+  sync between ranks. It acts at the contact's midpoint and rotates the inverse inertia to the world
+  frame ($R\,\mathbf{I}^{-1}\,R^T$). Its friction depends on the gap: a diagnostic, not a law.
+  A frictional **wall** rubs even when the body-body material is frictionless; the default body-body
+  material is frictionless.
 - **Adaptive stop.** `maxApproach` records the largest *applied* correction; the loop ends when it
   falls below a tolerance well under the resting floor (meaningful increments are $\sim g\Delta t$,
   one chain link per sweep — stopping at the resting floor starves deep chains, measured: a

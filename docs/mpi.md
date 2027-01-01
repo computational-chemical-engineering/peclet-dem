@@ -30,7 +30,7 @@ sim.initialize_shape(...); sim.set_positions(...)        # as usual
 sim.init_mpi(origin, extent, cells, periodic)            # ORB block decomposition + core particle halo
 sim.set_dt(dt)                                           # every stepper uses it; none takes dt
 sim.enable_mpi_step(rcut=0.0, sync_every=1,              # band lower bound (0 = the contact reach); refresh cadence
-                    forward_rotation=True,               # False = spheres (skips quaternion forward)
+                    forward_rotation=True,               # False = spheres without friction (no spin forward)
                     rebalance_every=0)                   # >0 = re-decompose by particle count every N steps
 sim.step_mpi(n)                                          # advance n steps with halo exchange
                                                          # (step / relax / step_hertz raise on > 1 rank)
@@ -100,7 +100,8 @@ the coupled (serial) solution for any consistent copy count `k` (`docs/contact_s
 §1.3 P4): run to a forced, generous iteration count with every adaptive stop disabled, np 2/4/8
 converge to np 1 to the float floor. At the default, finite adaptive-stop budget, trajectories
 agree with single-rank statistically, not bit-for-bit (numbers under *What is validated*).
-`forward_rotation=False` skips the ghost angular-velocity and quaternion forwards (spheres).
+`forward_rotation=False` skips the ghost angular-velocity and quaternion forwards: for spheres without
+friction. With friction a rank would read the spin of a neighbour's grain from before the last exchange.
 
 Under Poisson (event-level) restitution two ranks can draw from one body's orphan account within
 one reconciliation interval; each active copy holds its *share* `B/k` of the owner's balance under
@@ -108,10 +109,11 @@ mass splitting (*Bodies updated in several places*, below), the owner reduces th
 single balance at every sync, and the clamp at 0 still applies (docs/mpi_momentum_conservation.md,
 R5; `docs/contact_solve_framework.md` §13.3).
 
-The legacy friction pass stays a **raw, count-averaged Jacobi sync**, unaffected by the copies
-framework below because it runs after the phase's own reconciliation, on settled state: each rank
-counts only the contacts it owns, the ghosts' partial counts are summed onto their owners and
-forwarded back (`syncFrictionCounts`), and every copy of a body divides by the serial count. The
+Without gravity the friction of a collision is applied with its normal impulse, by the rank that
+fires it, and needs no message of its own. The count-averaged friction pass of the `'jacobi'`
+diagnostic stays a **raw Jacobi sync**, unaffected by the copies framework below because it runs
+after the phase's own reconciliation, on settled state: each rank counts only the contacts it owns,
+the ghosts' partial counts are summed onto their owners and forwarded back (`syncFrictionCounts`), and every copy of a body divides by the serial count. The
 **`'jacobi'` diagnostic (`set_velocity_solver('jacobi')`) is mass-split, not count-averaged**:
 every contact is its own copy, solved against masses `m/count` (velocity and position both), and
 the true-mass deltas are summed with factor 1 — conservative like every other projection-form
@@ -149,11 +151,11 @@ image within that band, not just one.
 | phase | form | policy | notes |
 |---|---|---|---|
 | Warm start | known impulses | applied on true masses before copies are seeded | none |
-| One-shot restitution, `g = 0` (colored GS) | event | **X** — one holder rank per sync interval; local hub copies mass-split (M) | reproduces serial to 0.03 % |
+| One-shot restitution and its friction, `g = 0` (colored GS) | event | **X** — one holder rank per sync interval; local hub copies mass-split (M) | reproduces serial to 0.03 % |
 | PGS normal + cone + Poisson release, `g != 0` | projection | **M**, `ω_vel = 1` | |
 | Stabilization (one-sided, escalate, ordered) | projection | **M** | |
 | Multilevel: fine sweep + coarse cycle | projection + coarse accelerator | **M**; a folded hub's copies are one coarse vertex of mass `a·m/k` | |
-| Legacy friction (`g = 0`, no gravity, or Jacobi A/B) | explicit Jacobi pass, raw sync | count-averaged (unaffected by copies) | single application point (midpoint); world-frame inverse inertia |
+| Count-averaged friction (Jacobi A/B only) | explicit Jacobi pass, raw sync | count-averaged (unaffected by copies) | single application point (midpoint); world-frame inverse inertia |
 | Overlap projection (position phase) | accumulated, retractable projection (projected SOR on each contact's net push, `ω_pos = 1.5`; unique fixed point) | **M** | multi-point pairs solved as one unit |
 | Poisson bank / orphan scatter | bookkeeping | true masses; credit only by the pair's owner | |
 | `'jacobi'` diagnostic | projection, mass-split | every contact its own copy, `k` = global contact count | |
@@ -194,7 +196,7 @@ oracle, G6 race-freedom):
   pile geometry) match to their tolerances. The C++ `demstep_*` ctests are the tolerance-based
   statement of the same thing.
 - `momentum_*` gates conservation (dP ≤ 1e-6, CoM ≤ 1e-5 R, velocity-phase dL ≤ 1e-6 frictionless,
-  ≤ 1e-4 with the legacy friction pass) at np 1/2/4/8, and `ownership_*` gates that every contact
+  ≤ 1e-4 with friction) at np 1/2/4/8, and `ownership_*` gates that every contact
   is owned exactly once.
 
 ### Validation lessons carried into the Kokkos step

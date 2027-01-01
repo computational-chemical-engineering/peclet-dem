@@ -46,6 +46,12 @@ judgement call in the moment.
   form (it cannot retract, so any over-relaxation leaves a permanent gap).
 - **The PGS friction bound comes from the converged normal accumulator**, never from the live
   approach value.
+- **Without gravity the friction belongs to the normal impulse that fires** (`ImpulseFriction`,
+  `src/solver_friction.hpp`): the impulse that stops the sliding of the contact point, at most mu J_n with
+  J_n as applied (1 + e included), in the same visit, colour and rank. Never a separate pass with a bound
+  from approach velocities: a listed pair approaches in every step before it touches, and the friction came
+  out 0.64 to 5.9 times the right one. That pass is left for `'jacobi'` only. Gates:
+  `test_impulse_friction.py`, `mpi/test_impulse_friction_mpi.py`.
 - **The overlap projection stays translation-only, with the translational diagonal
   `invM_A + invM_B`** (`docs/contact_physics_followups.md` §3, 2026-09-26). `computeW`'s rotational
   term described a rotation never applied. Rotation in the position phase was rejected: it does not

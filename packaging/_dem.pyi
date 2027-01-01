@@ -28,7 +28,7 @@ class Diagnostics:
 
     def set_velocity_solver(self, name: str) -> None:
         """
-        A/B switch of the collision solves: 'gauss_seidel' (default; colored Gauss-Seidel, correct multi-contact dissipation) or 'jacobi' (mass-split Jacobi: every contact is its own copy, solved against masses m/count, true-mass deltas summed -- conservative, and at a fixed iteration budget more dissipative than Gauss-Seidel). CHANGES RESULTS.
+        A/B switch of the collision solves: 'gauss_seidel' (default; colored Gauss-Seidel, correct multi-contact dissipation) or 'jacobi' (mass-split Jacobi: every contact is its own copy, solved against masses m/count, true-mass deltas summed -- conservative, and at a fixed iteration budget more dissipative than Gauss-Seidel). With 'jacobi' the friction is a separate, count-averaged pass whose strength depends on the gap at the start of the step: do not use it where the friction matters. CHANGES RESULTS.
         """
 
     @property
@@ -261,6 +261,8 @@ class Simulation:
     def set_material_params(self, restitution_normal: float, restitution_tangent: float = 0.0, friction: float = 0.0) -> None:
         """
         Set the BODY-BODY normal/tangential restitution and Coulomb friction coefficient. The default friction is ZERO, and add_analytic_wall / add_sdf_wall set the particle-WALL material only -- so a bed more than a few layers deep run with the defaults behaves like a liquid: it transmits full hydrostatic pressure to the container and the position solve squeezes grains through the boundary. That failure is silent and looks like a solver-convergence bug (raising the position iterations and halving dt do not move it). Set a non-zero friction for any deep bed.
+
+        The friction of a collision is bounded by friction times its normal impulse, the restitution included, with gravity and without. restitution_tangent is the fraction of the sliding velocity that a collision reverses, within the same bound; only step and step_mpi under gravity use it, at zero gravity it has no effect.
         """
 
     def set_material_ids(self, ids: Sequence[int]) -> None:

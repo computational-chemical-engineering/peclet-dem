@@ -198,9 +198,8 @@ For visualizing fields (like the Signed Distance Field or occupancy grids), the 
 ## Status
 
 The single-GPU engine is complete and validated: it reaches stable high-density (random close)
-packing, and energy is conserved to ~0.3% (see `docs/archive/packing_investigation.md`). Friction is
-stabilized for spheres; body-body tangential friction is a known follow-up (currently weaker than
-ideal). Active work is at-scale multi-GPU/MPI tuning.
+packing, and energy is conserved to ~0.3% (see `docs/archive/packing_investigation.md`). Coulomb
+friction is part of the collision solve, with gravity and without. Active work is at-scale multi-GPU/MPI tuning.
 
 > [!NOTE]
 > The distributed (MPI) step is validated against the single-rank result (`tests/kokkos_mpi`,
