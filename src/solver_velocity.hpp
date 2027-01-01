@@ -1853,18 +1853,61 @@ KOKKOS_FORCEINLINE_FUNCTION F3 angularDelta(F3 jang, F3 invI, F4 q) {
   return rotateVector(q, dwl);
 }
 
+/// One body of a contact as its impulse sees it: the velocity slot (-1 = a wall), the masses, the
+/// orientation and the arm from the center to the contact point.
+struct ImpulseEnd {
+  int slot = -1;
+  float invMass = 0.0f;
+  F3 invInertia{0, 0, 0};
+  F4 quat{0, 0, 0, 1};
+  F3 arm{0, 0, 0};
+};
+
+/// Apply the impulse `dp` and the angular impulse `dL` (world frame) to one body, in place.
+KOKKOS_FORCEINLINE_FUNCTION void kickBody(Kokkos::View<float* [3], CpMem> velPred,
+                                          Kokkos::View<float* [3], CpMem> angVelPred,
+                                          const ImpulseEnd& e, F3 dp, F3 dL) {
+  velPred(e.slot, 0) += dp.x * e.invMass;
+  velPred(e.slot, 1) += dp.y * e.invMass;
+  velPred(e.slot, 2) += dp.z * e.invMass;
+  const F3 dw = angularDelta(dL, e.invInertia, e.quat);
+  angVelPred(e.slot, 0) += dw.x;
+  angVelPred(e.slot, 1) += dw.y;
+  angVelPred(e.slot, 2) += dw.z;
+}
+
+/// A normal impulse that the one-shot sweep has just applied, for the friction of the same visit:
+/// its two ends, the unit normal, its magnitude (restitution included), the wall's surface velocity
+/// and the pair's or the wall's own Coulomb coefficient (< 0 = the global one).
+struct FiredImpulse {
+  ImpulseEnd a, b;
+  F3 normal;
+  float magnitude;
+  F3 wallVel;
+  float mu;
+};
+
+/// The frictionless one-shot: nothing follows the normal impulse.
+struct NoImpulseFriction {
+  KOKKOS_INLINE_FUNCTION void operator()(const FiredImpulse&) const {}
+};
+
 /// Colored Gauss–Seidel normal-restitution solve: sweep the `numColors` colour classes in order,
 /// applying each manifold's impulse directly to velPred/angVelPred (in place). Same per-manifold
 /// impulse math as solveVelocity (growth-velocity term, approach gate, resting-contact e=0
 /// threshold, and the R·(invI_local·(Rᵀ J))·… world-space angular update) — only the write-back
 /// differs (in-place RMW instead of atomic-accumulate + count-average). Race-free because a colour
 /// is an independent set of manifolds. One outer call = one full sweep over all colours; the caller
-/// loops it velocityIterations times.
+/// loops it velocityIterations times. `friction` runs right after each impulse that fires, in the
+/// same visit and under the same colour (ImpulseFriction, solver_friction.hpp); it is not meant for
+/// one-sided (`shock`) contacts.
+template <class Friction = NoImpulseFriction>
 inline void solveVelocityColoredGS(const ColoredManifolds& colored,
                                    const VelocitySweepBodies& bodies, float growthRate,
                                    float restitutionNormal, float restVelThreshold,
                                    Kokkos::View<float, CpMem> maxApproach, XGateSpec xg = {},
-                                   const ShockPropagation& shock = {}) {
+                                   const ShockPropagation& shock = {},
+                                   const Friction& friction = {}) {
   const Kokkos::View<const ManifoldC*, CpMem> manifolds = colored.manifolds;
   const int numManifolds = colored.numManifolds, numColors = colored.numColors;
   const Kokkos::View<const int*, CpMem> mColor = colored.mColor;
@@ -1882,6 +1925,7 @@ inline void solveVelocityColoredGS(const ColoredManifolds& colored,
   using detail::ld3;
   CpExec space;
   const bool usePersist = persistent.extent(0) > 0;
+  const Friction rub = friction;
   for (int color = 0; color < numColors; ++color) {
     Kokkos::parallel_for(
         "peclet::dem::solve_velocity_gs", Kokkos::RangePolicy<CpExec>(space, 0, numManifolds),
@@ -1986,30 +2030,18 @@ inline void solveVelocityColoredGS(const ColoredManifolds& colored,
           const float lambda = (-restitution * vn - vn) / wTotal;
 
           const F3 Jlin = scale3(Nsum, lambda);
-          const F3 JangA = scale3(TauA, lambda);
-          const F3 JangB = scale3(TauB, lambda);
-
-          // Linear + angular delta on A (dw_world = R (invI_local * (R^T Jang))), applied in place.
-          if (applyA) {
-            velPred(realA, 0) += Jlin.x * invMassA;
-            velPred(realA, 1) += Jlin.y * invMassA;
-            velPred(realA, 2) += Jlin.z * invMassA;
-            {
-              const F3 dww = angularDelta(JangA, invIA, qA);
-              angVelPred(realA, 0) += dww.x;
-              angVelPred(realA, 1) += dww.y;
-              angVelPred(realA, 2) += dww.z;
-            }
-          }
-          if (idB >= 0 && applyB) {
-            velPred(realB, 0) += -Jlin.x * invMassB;
-            velPred(realB, 1) += -Jlin.y * invMassB;
-            velPred(realB, 2) += -Jlin.z * invMassB;
-            const F3 dww = angularDelta(JangB, invIB, qB);
-            angVelPred(realB, 0) += dww.x;
-            angVelPred(realB, 1) += dww.y;
-            angVelPred(realB, 2) += dww.z;
-          }
+          const ImpulseEnd endA{realA, invMassA, invIA, qA, rAavg};
+          const ImpulseEnd endB{realB, invMassB, invIB, qB, rBavg};
+          if (applyA)
+            kickBody(velPred, angVelPred, endA, Jlin, scale3(TauA, lambda));
+          if (idB >= 0 && applyB)
+            kickBody(velPred, angVelPred, endB, scale3(Jlin, -1.0f), scale3(TauB, lambda));
+          rub(FiredImpulse{.a = endA,
+                           .b = endB,
+                           .normal = scale3(Nsum, 1.0f / lenN),
+                           .magnitude = Kokkos::fabs(lambda) * lenN,
+                           .wallVel = vB,
+                           .mu = m.friction_sum * invN});
         });
     // No host fence here: consecutive parallel_for on one execution space are stream-ordered on the
     // device, so colour c+1's kernel already observes colour c's in-place writes (the Gauss–Seidel

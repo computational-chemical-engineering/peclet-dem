@@ -405,7 +405,11 @@ NB_MODULE(_dem, m) {
           "like a liquid: it transmits full hydrostatic pressure to the container and the "
           "position solve squeezes grains through the boundary. That failure is silent and looks "
           "like a solver-convergence bug (raising the position iterations and halving dt do not "
-          "move it). Set a non-zero friction for any deep bed.")
+          "move it). Set a non-zero friction for any deep bed.\n\n"
+          "The friction of a collision is bounded by friction times its normal impulse, the "
+          "restitution included, with gravity and without. restitution_tangent is the fraction of "
+          "the sliding velocity that a collision reverses, within the same bound; only step and "
+          "step_mpi under gravity use it, at zero gravity it has no effect.")
       .def(
           "set_material_ids",
           [](Simulation& s, const std::vector<int>& ids) {

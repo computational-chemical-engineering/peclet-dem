@@ -48,7 +48,9 @@ inline void bindSolverSwitches(nb::class_<Diagnostics>& cls) {
           "A/B switch of the collision solves: 'gauss_seidel' (default; colored Gauss-Seidel, "
           "correct multi-contact dissipation) or 'jacobi' (mass-split Jacobi: every contact is "
           "its own copy, solved against masses m/count, true-mass deltas summed -- conservative, "
-          "and at a fixed iteration budget more dissipative than Gauss-Seidel). CHANGES RESULTS.")
+          "and at a fixed iteration budget more dissipative than Gauss-Seidel). With 'jacobi' the "
+          "friction is a separate, count-averaged pass whose strength depends on the gap at the "
+          "start of the step: do not use it where the friction matters. CHANGES RESULTS.")
       .def_prop_ro(
           "velocity_solver",
           [](Diagnostics& d) {

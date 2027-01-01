@@ -417,9 +417,8 @@ class Simulation : public ShapeRegistry {
   }
   float dt() const { return P_.dt; }
   int capacity() const { return P_.capacity; }
-  // (restitution_normal, restitution_tangent, friction) to match CUDA set_material_params; the
-  // Kokkos pipeline currently carries normal restitution + dynamic friction (tangential restitution
-  // unused).
+  // restitution_tangent: the cone solve (gravity on) only; the g = 0 one-shot and step_hertz do not
+  // use it.
   // NOTE (found via peclet-examples/stirred-column, 2026-08-30): the DEFAULT body-body material is
   // frictionless. add_analytic_wall / add_sdf_wall set the particle-WALL material only, so a bed
   // more than a few layers deep with the default body-body friction behaves like a liquid -- it
@@ -453,6 +452,7 @@ class Simulation : public ShapeRegistry {
         h0(2 * i + 1) = P_.frictionDynamic;
       }
       Kokkos::deep_copy(P_.pairMaterials, h0);
+      P_.pairFrictionMax = P_.frictionDynamic;
     }
     auto h = Kokkos::create_mirror_view(P_.pairMaterials);
     Kokkos::deep_copy(h, P_.pairMaterials);
@@ -462,6 +462,7 @@ class Simulation : public ShapeRegistry {
     }
     Kokkos::deep_copy(P_.pairMaterials, h);
     pairRestitutionMax_ = std::max(pairRestitutionMax_, restitution);
+    P_.pairFrictionMax = std::max(P_.pairFrictionMax, friction);
     P_.wakeRequested = true;
   }
   /// Give an SDF wall a material id so particle-wall (e, mu) also resolves via the pair table.

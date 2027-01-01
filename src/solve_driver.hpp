@@ -858,8 +858,15 @@ inline bool launchFusedVelocityLoop(Particles& P, int nm, float vRest,
   return velLoopDone;
 }
 
+/// Whether any contact of the g = 0 one-shot can rub: the global material, a wall or a material
+/// pair.
+inline bool impulseFrictionOn(const Particles& P) {
+  return P.frictionDynamic > 0.0f || P.wallFrictionMax > 0.0f || P.pairFrictionMax > 0.0f;
+}
+
 /// One iteration of the g = 0 one-shot coloured GS velocity solve (velocityUseGS on, PGS off): the
-/// residual zero, the rank-level X gate for sync interval `it`, the coloured sweep, the copy fold.
+/// residual zero, the rank-level X gate for sync interval `it`, the coloured sweep with the
+/// friction of each impulse that fires, the copy fold.
 inline void oneShotVelocityIteration(Particles& P, int nm, int it, float vRest, CpExec& space,
                                      const VelocitySolveContext& ctx) {
   const auto& numColors = ctx.numColors;
@@ -883,18 +890,19 @@ inline void oneShotVelocityIteration(Particles& P, int nm, int it, float vRest, 
       P.splitStats.unfiredSplitContacts += countUnfired(P.xGate, nm);
     }
   }
-  solveVelocityColoredGS(ColoredManifolds{.manifolds = P.manifolds,
-                                          .numManifolds = nm,
-                                          .mColor = P.manifoldColor,
-                                          .numColors = numColors},
-                         VelocitySweepBodies{.invMass = invMassVel,
-                                             .invInertia = invInertiaVel,
-                                             .quat = P.quat,
-                                             .velPred = P.velPred,
-                                             .angVelPred = P.angVelPred,
-                                             .realIdx = P.realIndices,
-                                             .ov = velOv},
-                         P.growthRate, P.restitutionNormal, vRest, P.maxApproach, xGate);
+  const auto sweep = [&](const auto& friction) {
+    solveVelocityColoredGS(ColoredManifolds{.manifolds = P.manifolds,
+                                            .numManifolds = nm,
+                                            .mColor = P.manifoldColor,
+                                            .numColors = numColors},
+                           velocitySweepBodies(P, invMassVel, invInertiaVel, velOv), P.growthRate,
+                           P.restitutionNormal, vRest, P.maxApproach, xGate, {}, friction);
+  };
+  if (impulseFrictionOn(P))
+    sweep(ImpulseFriction{
+        .velPred = P.velPred, .angVelPred = P.angVelPred, .frictionDynamic = P.frictionDynamic});
+  else
+    sweep(NoImpulseFriction{});
   foldVelocityCopies(space, P, ctx);
 }
 
@@ -1809,7 +1817,8 @@ inline void beginSleepStep(Particles& P) {
   P.mayHaveSleepers = P.mayHaveSleepers || sleeps;
 }
 
-/// A frictional wall drives friction even when the body-body material is frictionless.
+/// Friction of the count-averaged pass: a frictional wall drives it even when the body-body
+/// material is frictionless.
 inline bool frictionOn(const Particles& P) {
   return P.frictionDynamic > 0.0f || P.wallFrictionMax > 0.0f;
 }
@@ -1829,7 +1838,6 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   Kokkos::Profiling::pushRegion("dem::solve::prep");
   const int nmVisible = hooks.visibleManifolds(nm);
 
-  const bool friction = frictionOn(P);
   const bool usePersistPre = gravityOn(P);
   // Incremental (warm-started) colouring (set_incremental_coloring, default on; single-GPU PGS
   // path). Off forces the full per-substep recolour — the pre-incremental behaviour, kept for
@@ -1847,7 +1855,9 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   const Kokkos::View<const unsigned char*, CpMem> cSleep =
       sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.contactSleep)
               : Kokkos::View<const unsigned char*, CpMem>();
-  const bool legacyFriction = friction && !(usePersistPre && P.velocityUseGS);
+  // The count-averaged friction pass serves the Jacobi velocity solve only: both Gauss-Seidel
+  // solves carry their friction themselves (the cone under gravity, ImpulseFriction without).
+  const bool legacyFriction = frictionOn(P) && !P.velocityUseGS;
   if (legacyFriction)
     computePlaneLoad(P.contacts, nc, P.bodyState(), P.bodyPred(), P.planeFriction);
 

@@ -1,17 +1,20 @@
 /// @file
-/// @brief dem — portable (Kokkos) Coulomb friction cluster (the single dissipative friction path).
+/// @brief dem — portable (Kokkos) Coulomb friction outside the warm-started cone solve.
 ///
-/// Kokkos port of the four friction kernels in solver_position.cu. Friction lives in the velocity
-/// solve (all dissipation there; the position solve does pure overlap removal):
-///   computePlaneLoad   (once, before the velocity loop) — plane (idB<0) one-shot normal load.
-///   accumulateNormalImpulse (each velocity iteration)   — body-body force-chain normal load.
-///   countFrictionContacts (once, after the loop)        — per-body active-contact count (Jacobi
-///   split). solveContactFriction (friction sweep)               — tangential impulse,
-///   Coulomb-clamped by the
-///                                                         normal load, count-averaged.
-/// Faithful copy of the CUDA math over the SoA Views; the contact's friction_lambda_n is
-/// read/written in place (per-contact, no cross-thread race). See packing-velocity-position-split
-/// for the design.
+/// Friction lives in the velocity solve (all dissipation there; the position solve does pure
+/// overlap removal). Under gravity the warm-started sweep carries its own cone (PGSManifoldSweep,
+/// solver_velocity.hpp). Here are the two other paths:
+///
+///   ImpulseFriction — the g = 0 one-shot. The friction belongs to the normal impulse that fires:
+///     J_t = -min(1, mu J_n / |K^-1 v_t|) K^-1 v_t
+///     with v_t the sliding velocity of the contact point after the normal impulse J_n (restitution
+///     included) and K the response of that velocity to a tangential impulse at the same point.
+///
+///   computePlaneLoad, accumulateNormalImpulse, countFrictionContacts, solveContactFriction — the
+///     count-averaged pass of the Jacobi velocity solve (set_velocity_solver('jacobi'), a
+///     diagnostic). Its bound is an estimate from the approach velocities of the iterations, also
+///     of pairs that do not touch in this step and without the restitution, so its friction depends
+///     on the gap at the start of the step. Do not use it where the friction matters.
 #ifndef DEM_SOLVER_FRICTION_HPP
 #define DEM_SOLVER_FRICTION_HPP
 
@@ -22,6 +25,58 @@
 #include "solver_velocity.hpp"  // detail::genInvMass (the world-frame inverse inertia)
 
 namespace peclet::dem {
+
+/// World-frame angular velocity change of an angular impulse `tau` on one end of a contact.
+KOKKOS_INLINE_FUNCTION F3 spinChange(const ImpulseEnd& e, F3 tau) {
+  const F3 invI = e.invInertia;
+  if (invI.x == invI.y && invI.y == invI.z)  // spheres, walls: no principal frame
+    return scale3(tau, invI.x);
+  return angularDelta(tau, invI, e.quat);
+}
+
+/// Coulomb friction of the g = 0 one-shot (solveVelocityColoredGS): one tangential impulse for each
+/// normal impulse J_n that fires, at the same contact point, in the same visit, equal and opposite.
+/// It is the impulse that stops the sliding of the contact point, scaled down to mu J_n where that
+/// is less. It therefore never raises the kinetic energy, for any shape: the energy is a parabola
+/// in the impulse with its minimum at the stop, and the applied impulse lies between zero and that
+/// minimum. A pair that does not fire gets none, whatever its gap. The swelling of growing grains
+/// does not count as sliding, as in the cone solve.
+struct ImpulseFriction {
+  Kokkos::View<float* [3], CpMem> velPred, angVelPred;
+  float frictionDynamic;  ///< the global coefficient, where the impulse brings none of its own
+
+  KOKKOS_INLINE_FUNCTION F3 pointVelocity(const ImpulseEnd& e) const {
+    return add3(ldF3(velPred, e.slot), cross3v(ldF3(angVelPred, e.slot), e.arm));
+  }
+  /// Velocity of the contact point along `s` per unit impulse along `t`: s . K t.
+  KOKKOS_INLINE_FUNCTION static float response(const FiredImpulse& j, F3 s, F3 t) {
+    return dot3(s, t) * (j.a.invMass + j.b.invMass) +
+           dot3(cross3v(j.a.arm, s), spinChange(j.a, cross3v(j.a.arm, t))) +
+           dot3(cross3v(j.b.arm, s), spinChange(j.b, cross3v(j.b.arm, t)));
+  }
+  KOKKOS_INLINE_FUNCTION void operator()(const FiredImpulse& j) const {
+    const float bound = (j.mu >= 0.0f ? j.mu : frictionDynamic) * j.magnitude;
+    if (bound <= 0.0f)
+      return;
+    const F3 vB = j.b.slot >= 0 ? pointVelocity(j.b) : j.wallVel;
+    const F3 v = sub3(pointVelocity(j.a), vB);
+    const F3 vt = sub3(v, scale3(j.normal, dot3(v, j.normal)));
+    const float speed = Kokkos::sqrt(dot3(vt, vt));
+    if (speed <= 0.0f)
+      return;
+    // The 2 x 2 response in the tangent plane: t along the sliding, s across it. `tilt` is zero for
+    // spheres; a body with unequal moments also starts to slide sideways.
+    const F3 t = scale3(vt, 1.0f / speed), s = cross3v(j.normal, t);
+    const float cross = response(j, s, t);
+    const float tilt = cross / response(j, s, s);
+    const float along = speed / (response(j, t, t) - tilt * cross);
+    const float stop = along * Kokkos::sqrt(1.0f + tilt * tilt);  // size of the full impulse
+    const F3 impulse = scale3(sub3(scale3(s, tilt), t), along * Kokkos::fmin(1.0f, bound / stop));
+    kickBody(velPred, angVelPred, j.a, impulse, cross3v(j.a.arm, impulse));
+    if (j.b.slot >= 0)
+      kickBody(velPred, angVelPred, j.b, scale3(impulse, -1.0f), cross3v(impulse, j.b.arm));
+  }
+};
 
 using FrManifoldCounts = Kokkos::View<float* [2], CpMem>;  // per body: .x = plane load, .y = count
 
@@ -153,8 +208,9 @@ inline void countFrictionContacts(Kokkos::View<const ContactC*, CpMem> contacts,
   space.fence();
 }
 
-/// One count-averaged Coulomb friction sweep. Zeros the delta arrays first, then accumulates the
-/// tangential impulse (clamped by mu*normal-load, divided by the larger contact count) into them.
+/// One count-averaged Coulomb friction sweep (the Jacobi velocity solve only). Zeros the delta
+/// arrays first, then accumulates the tangential impulse (clamped by mu*normal-load, divided by the
+/// larger contact count) into them.
 ///
 /// The torque r x t is a WORLD-frame vector and invInertia is the body-frame principal inverse
 /// inertia, so both the effective mass and the angular velocity change go through the world

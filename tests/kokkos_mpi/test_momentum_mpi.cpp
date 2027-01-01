@@ -72,14 +72,13 @@
 //                     same-colour pairs per body (velConf / posConf, max over steps, summed over
 //                     ranks; a valid colouring has 0).
 //   hub_posonly       the same with the velocity solve off (the dem default).
-//   friction_pair     defect 2 (legacy-friction couple): two unit spheres sliding past each other
+//   friction_pair     defect 2 (the couple of the friction): two unit spheres sliding past each
+//   other
 //                     at an overlap --delta=d (in R, at the predicted positions the velocity phase
-//                     solves at) with a normal approach, g = 0 (the legacy friction pass). One
+//                     solves at) with a normal approach, g = 0 (the friction of the one-shot). One
 //                     step; prints the measured velocity-phase angular impulse about the origin
 //                     and the prediction (p_A - p_B) x J_t = -delta n x J_t. np = 1 only.
 //   friction_pair_pgs the same under free fall (g != 0: the PGS friction cone, manifold midpoint).
-//   cluster_friction also prints a FRIC line: the mean |dist| / R of the friction-active body-body
-//                     contacts and their mean count per step.
 //
 // REPORT-ONLY modes of docs/contact_solve_framework.md WO-0 (never gated: tolOf returns -1; the
 // framework's gates G1-G7 read their lines):
@@ -1190,9 +1189,6 @@ static int runCluster(const Mode& md, int rank, int size) {
   std::vector<double> keHist;  // CoM-frame kinetic energy after every (recorded) step
   // ... and its rotational part (spin KE; R-A1 of docs/contact_physics_followups.md)
   std::vector<double> keRotHist;
-  double fricDist =
-      0.0;  // cluster_friction: sum over steps of mean |dist| / R of friction contacts
-  long fricCount = 0, fricGap = 0;
 
   State st = readState(sim);
   const Sums S0 = globalSums(st);
@@ -1279,25 +1275,6 @@ static int runCluster(const Mode& md, int rank, int size) {
       ctlLevels = std::max(ctlLevels, sim.parts().mlLast.numLevels);
       ctlAgg = std::max(ctlAgg, ss.mlHubAggregated);
       orphanClamps += ss.orphanClamps;  // this step call's clamp hits (§13.3)
-    }
-    if (md.friction &&
-        !md.hertz) {  // friction-active body-body contacts (their |dist| = lever gap)
-      const peclet::dem::Particles& P = sim.parts();
-      int nc = 0;
-      Kokkos::deep_copy(nc, P.contactCount);
-      auto hc = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), P.contacts);
-      double sd = 0.0;
-      int k = 0, kg = 0;
-      for (int i = 0; i < nc; ++i)
-        if (hc(i).bodyB >= 0 && hc(i).friction_lambda_n > 0.0f) {
-          sd += std::fabs(hc(i).dist);
-          ++k;
-          kg += hc(i).dist > 0.0f;  // a gap (speculative) contact inside the broad-phase margin
-        }
-      if (k > 0)
-        fricDist += sd / k / RAD;
-      fricCount += k;
-      fricGap += kg;
     }
     {
       float o = md.hertz ? sim.computeOverlaps() : sim.maxOverlap(), og = o;
@@ -1515,12 +1492,6 @@ static int runCluster(const Mode& md, int rank, int size) {
         std::fprintf(stderr, "GATE: tri KE %.9e differs from np 1 %.9e\n", keHist.back(), ref);
     }
   }
-  if (md.friction && !md.hertz && rank == 0 && size == 1)
-    std::printf(
-        "FRIC mode=%s dt=%.4g posit=%d meanFricDist/R=%.3e meanFricContacts=%.1f "
-        "gapFraction=%.3f\n",
-        md.name.c_str(), dt, md.posIters, fricDist / steps, static_cast<double>(fricCount) / steps,
-        fricCount > 0 ? static_cast<double>(fricGap) / fricCount : 0.0);
   if (rank == 0) {
     if (md.hertz)
       std::printf(
@@ -1570,7 +1541,7 @@ static int runHub(const Mode& md, int rank, int size) {
   return std::max(fail, runCluster(still, rank, size));
 }
 
-// ---- FOLLOWUPS defect 2: the legacy friction pass's couple on one sliding pair (np = 1) ----
+// ---- FOLLOWUPS defect 2: the couple of the friction on one sliding pair (np = 1) ----
 // Unit spheres A (gid 0) and B (gid 1) on the x axis, approaching along x at vn and sliding along
 // y at vt, placed so that at the predicted positions x + v dt (where the narrow phase and the
 // velocity phase work) they overlap by delta. One step of Simulation::step. The friction impulse

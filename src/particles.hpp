@@ -433,6 +433,9 @@ struct Particles {
   // max wall friction (host) — gates the friction path so a frictional wall works even with a
   // frictionless body-body material (global frictionDynamic == 0).
   float wallFrictionMax = 0.0f;
+  // max friction of the pair-material table (host) — a frictional pair where the global material
+  // and the walls have none.
+  float pairFrictionMax = 0.0f;
   Domain domain{};
   F3 gravity{0, 0, 0};
   float dt = 1e-3f, globalScale = 1.0f, growthRate = 0.0f, growthFactor = -1.0f;
