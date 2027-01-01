@@ -125,7 +125,7 @@ cmake -S . -B build_dev -DCMAKE_PREFIX_PATH="$PWD/../extern/install/host-openmp"
       -DPECLET_DEM_BUILD_TESTS=ON -DPECLET_DEM_MPI=ON -DMPIEXEC_EXECUTABLE=/usr/bin/mpirun
 cmake --build build_dev -j8
 OMP_NUM_THREADS=2 OMP_PROC_BIND=false PYTHONPATH=<core-python-build> \
-    ctest --test-dir build_dev --output-on-failure -j1        # 326 tests (19 without PECLET_DEM_MPI)
+    ctest --test-dir build_dev --output-on-failure -j1        # 329 tests (19 without PECLET_DEM_MPI)
 ```
 
 | suite | what | ctests |
@@ -133,8 +133,8 @@ OMP_NUM_THREADS=2 OMP_PROC_BIND=false PYTHONPATH=<core-python-build> \
 | `tests/kokkos` | kernel unit tests vs serial references (contact preprocessing, narrow-phase, normal of a grid wall, velocity/position/friction solves, integration, periodicity, thermostat) | 14 |
 | `tests/arborx` | ArborX broad-phase vs an O(N^2) oracle + the full single-rank pipeline + tube/box detection + masses after an exception in the solve | 4 |
 | `tests/kokkos_mpi` (needs `PECLET_DEM_MPI`) | distributed step (XPBD + Hertz engines, closed + periodic, mid-run rebalance) / migration / rebalance vs single-rank, and the collective schedule under rank-divergent layouts (`halo_schedule_*`: one-sided halo, divergent Verlet-skin rebuild, skin reuse across a reordering migration or with empty ranks; a hang = TIMEOUT 120 s) and the ghost band (`ghost_band_*`: a cross-face pair just inside the contact reach vs `MPI_COMM_SELF`), np=1,2,4, and `migrate_to_weights(w, align)` vs flow's aligned partition (`align_*`, np=1,2,4,8); label `mpi` | 55 |
-| `tests/python` | `python_tests` = `pytest tests/python` on the module in the build tree: Hertz + non-spherical Hertz, cone friction (Walton), pair materials, coloured GS (binary exactness, conservation, Enskog cooling, colouring invariant), statics battery, bounce, restitution, SDF particles, hollow-cylinder overlap, growth packing, rotating drum, periodic wrap symmetry; label `python` | 1 |
-| `tests/python/mpi` (needs `PECLET_DEM_MPI`) | `python_mpi_<name>_np{1,2,4}`: exact step vs serial, short against long `step_hertz_mpi` calls, a contact that changes ranks, periodic wrap, cross-rank observables, MPI rotating drum, refined impulsive contact point (bitwise vs serial), one-rank calls after `init_mpi`, one temperature for the thermostat — launched through `mpirun`, on core's `peclet.halo` + mpi4py (put a built `core/python` tree on `PYTHONPATH`; exit 77 = ctest SKIP when that stack is missing); labels `python;mpi` | 30 |
+| `tests/python` | `python_tests` = `pytest tests/python` on the module in the build tree: Hertz + non-spherical Hertz, cone friction (Walton), pair materials, coloured GS (binary exactness, conservation, Enskog cooling, colouring invariant), friction without gravity against exact impacts, statics battery, bounce, restitution, SDF particles, hollow-cylinder overlap, growth packing, rotating drum, periodic wrap symmetry; label `python` | 1 |
+| `tests/python/mpi` (needs `PECLET_DEM_MPI`) | `python_mpi_<name>_np{1,2,4}`: exact step vs serial, short against long `step_hertz_mpi` calls, a contact that changes ranks, periodic wrap, cross-rank observables, MPI rotating drum, refined impulsive contact point (bitwise vs serial), one-rank calls after `init_mpi`, one temperature for the thermostat, friction without gravity — launched through `mpirun`, on core's `peclet.halo` + mpi4py (put a built `core/python` tree on `PYTHONPATH`; exit 77 = ctest SKIP when that stack is missing); labels `python;mpi` | 33 |
 
 Each `tests/<suite>/CMakeLists.txt` still configures standalone (`cmake -S tests/kokkos -B build_kokkos
 -DCMAKE_PREFIX_PATH=... [-DPECLET_CORE_DIR=<suite>/core]`) for a quick single-suite loop. `-DMPIEXEC_PREFLAGS=--oversubscribe`
