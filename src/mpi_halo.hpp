@@ -1831,9 +1831,8 @@ class ParticleHalo {
       we.posImpulse = posImpulse(e);
       we.restBank = bank(e);
       we.restVPeak = vPeak(e);
-      const bool dead = we.lambda == 0.0f && we.posImpulse == 0.0f && we.lambdaT[0] == 0.0f &&
-                        we.lambdaT[1] == 0.0f && we.lambdaT[2] == 0.0f && we.restBank == 0.0f;
-      if (we.key != ~0ull && !dead)
+      // Also a pair without an impulse: that it is on the list makes the contact a persistent one.
+      if (we.key != ~0ull)
         carryPair(load.warm, we, load.pos, gidToLocal);
     }
   }

@@ -2,8 +2,9 @@
 
 The tangential spring and, for bodies with a point shell, the stiffness of the contact patch belong
 to the contact. A pair that changes ranks in the middle of a collision ends as it does on one rank.
-`step_mpi` keeps the impulses of the last step. A body may have any number of contacts: 14 of them
-came along, whichever body moved, and the others lost what they had kept.
+`step_mpi` keeps the pairs of the last step with their impulses, also where the impulse is zero. A
+body may have any number of contacts: 14 of them came along, whichever body moved, and the others
+lost what they had kept.
 """
 import os
 
@@ -213,6 +214,61 @@ def test_a_migration_that_moves_no_body_changes_no_step():
     assert off < 1.0e-5
 
 
+def _bed_between_walls(comm, pos, box):
+    mine = slice(comm.rank, None, comm.size)
+    ones = np.ones(len(pos))
+    still = np.zeros_like(pos)
+    s = dem.Simulation(4000)
+    s.initialize_shape("sphere", radius=0.5)
+    s.set_domain((0.0, 0.0, 0.0), box)
+    s.set_periodic(False, False, False)
+    for axis in range(3):
+        for face, side in ((0.0, 1.0), (box[axis], -1.0)):
+            s.add_plane(tuple(face * np.eye(3)[axis]), tuple(side * np.eye(3)[axis]))
+    s.set_gravity((0.0, 0.0, -10.0))
+    s.set_material_params(0.5, 0.0, 0.3)
+    s.set_solver_iterations(8, 8)
+    s.set_sleeping(False)
+    s.set_dt(5.0e-3)
+    s.set_positions(_f32(pos[mine]))
+    s.set_velocities(_f32(still[mine]))
+    s.set_inv_mass(_f32(ones[mine]))
+    s.init_mpi(origin=(0.0,) * 3, extent=box, cells=(32, 32, 32), periodic=(False,) * 3)
+    s.enable_mpi_step()
+    s.migrate_to_weights(np.ones(32**3, np.float32))
+    return s
+
+
+@skip_unless_mpi
+def test_a_bed_between_walls_keeps_its_pairs():
+    """A collapsing bed migrates onto the blocks it is in, every step, and is compared with one that
+    does not. A pair whose last impulse was zero stayed behind and came back as a new contact: speeds
+    0.15 off from step 45 on. From the first step that gives a body to another rank in only one of
+    the two beds on, the order of the contacts differs, so the comparison ends there."""
+    comm = MPI.COMM_WORLD
+    k, j, i = np.meshgrid(np.arange(6), np.arange(8), np.arange(8), indexing="ij")
+    pos = np.stack([i, j, k], -1).reshape(-1, 3) * 1.05 + (0.68, 0.68, 0.6)
+    pos += np.random.default_rng(3).uniform(-0.02, 0.02, pos.shape)
+    runs = [_bed_between_walls(comm, pos, (8.7, 8.7, 15.2)) for _ in range(2)]
+    same, off = 0, 0.0
+    for _ in range(120):
+        for s in runs:
+            s.step_mpi(1)
+        a, b = (_state(s) for s in runs)
+        if comm.allreduce(len(a) != len(b), MPI.LOR):
+            break
+        same += 1
+        off = max(off, comm.allreduce(np.abs(a - b).max(initial=0.0), MPI.MAX))
+        runs[1].migrate_to_weights(np.ones(32**3, np.float32))
+    speed = comm.allreduce(np.abs(a[:, 3:6]).max(initial=0.0), MPI.MAX)
+    if comm.rank == 0:
+        print(f"np={comm.size}: {same} steps alike in ownership, difference {off:.1e}, speed "
+              f"{speed:.1f}")
+    assert same >= 80
+    assert off == 0.0
+
+
 if __name__ == "__main__":
     script_main(test_a_contact_that_changes_ranks, test_a_large_body_keeps_every_spring,
-                test_a_migration_that_moves_no_body_changes_no_step)
+                test_a_migration_that_moves_no_body_changes_no_step,
+                test_a_bed_between_walls_keeps_its_pairs)
