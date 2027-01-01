@@ -52,7 +52,8 @@ for f23e623; the code is textually the same on bf8bdc4 but moved (view-struct re
   decides. Record as an open item in the note's §5; do not attempt clustering.
 - **D4 — impulsive normal impulse only.** The `|g| > 0` PGS path, the position projection
   (`finalCommit` overlap removal keeps the per-point form) and friction are NOT changed in this
-  package. Record as an open item.
+  package. Record as an open item. (Since 2027-01-01 the friction of the one-shot acts at the refined
+  point too: it belongs to the normal impulse, `ImpulseFriction`.)
 - **No public API, no env var.** The refinement is always on for SDF-shape manifolds in the one-shot
   path. If measurement shows it costs more than 2 % of a step on the perf case below, STOP and
   report; an opt-in switch is a public name and a user decision.
@@ -105,7 +106,7 @@ for f23e623; the code is textually the same on bf8bdc4 but moved (view-struct re
 
 Commits on `impulse-point`; this note updated in place with a §6 "Results" table (gate, number,
 pass/miss) and §5 open items (D3 patch clustering; D4 PGS path and friction; body–body curved
-targets T2/T3 if not measured). A draft register entry for `suite/docs/decisions/dem.md`
+targets T2/T3 if not measured; of D4 the friction of the one-shot is closed since 2027-01-01, §5b). A draft register entry for `suite/docs/decisions/dem.md`
 (decision, rejected alternative, why) as text in the report; do not edit the umbrella.
 Report ≤ 30 lines: sha, the gate table, anything you had to stop on. If the design's premises fail
 (the SDF minimisation does not reach 0.005, the manifold fields cannot represent a one-point
@@ -147,7 +148,8 @@ evidence instead of choosing another design.
 ## 5b. Open items
 
 - D3: patch clustering for several separate contact patches (concave / irregular bodies).
-- D4: the PGS path (|g| > 0), friction and the position projection still use the per-point form.
+- D4: the PGS path (|g| > 0), with its friction, and the position projection still use the per-point
+  form. The friction of the `g = 0` one-shot acts at the refined point since 2027-01-01.
 - Body-body curved targets (T2/T3, measured, dt = 1e-3/8, 0..90 deg): the refinement is accepted
   (diagnostics: refined 1, kept 0 per impact step) and max |e_cn1 - 0.5| falls 0.090 -> 0.039 (T2),
   0.080 -> 0.068 (T3s), 0.097 -> 0.042 (T3e), but not to the wall level. Cause not established;

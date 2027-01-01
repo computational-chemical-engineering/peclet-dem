@@ -257,7 +257,8 @@ struct AllRanksTotals {
 /// reconciliation, so trajectories agree with single-rank statistically, not bit for bit.
 /// np = 1 on a closed domain is the single-rank sequence bit for bit; np = 1 on a periodic
 /// domain solves each wrap pair once (the twin single-rank keeps), not twice.
-/// `forwardRotation`=false (spheres) skips the angular/quaternion forwards.
+/// `forwardRotation`=false (spheres without friction) skips the angular/quaternion forwards: with
+/// friction a contact at a rank face then reads the ghost's spin from before the last exchange.
 ///
 /// PERIODICITY: cross-rank ghosts supply the wrap on DECOMPOSED axes; LOCAL periodic self-ghosts
 /// (ParticleHalo build with includePeriodicSelf) supply it on UNDECOMPOSED periodic axes (a "x1"

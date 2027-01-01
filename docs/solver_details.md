@@ -193,7 +193,8 @@ Two gates decide which of two regimes the driver runs, and both are read off the
 an environment variable:
 
 - `usePersist = |g| > 0` — with gravity off (growth packing, homogeneous cooling) the driver runs
-  the original one-shot colored-GS path, bit-identical to its pre-PGS behaviour.
+  the original one-shot colored-GS path. Without friction it is bit-identical to its pre-PGS
+  behaviour; with friction it is not (after 1.1.0 the friction belongs to the normal impulse, below).
 - `usePGS = usePersist && velocity_solver == 'gauss_seidel'` (the default; the Jacobi A/B lives on
   `sim.diagnostics.set_velocity_solver`) — the full warm-started PGS statics path.
 
@@ -289,8 +290,17 @@ mass-split M under MPI):
   the contact point after the normal impulse and $K$ the $2\times2$ response of that velocity to a
   tangential impulse; $K^{-1}\mathbf v_t$ stops the sliding. For spheres this is the rigid-body result
   of an instantaneous impact. A pair that does not fire gets no friction, whatever its gap, and the
-  energy never rises. Walls: the same, relative to the surface velocity of the wall. The tangential
-  restitution is not used without gravity. Gates: `tests/python/test_impulse_friction.py`,
+  friction never raises the energy. Walls: the same, relative to the surface velocity of the wall.
+  For bodies that are not spheres the friction of a *sliding* contact does not point straight against
+  the sliding, because $K^{-1}\mathbf v_t$ is not along $\mathbf v_t$. Its size is right ($\mu J_n$). The
+  angle between the two, in random impacts on a plane: ellipsoid 2:1.4:1 median 5, largest 14 degrees;
+  cube 3 and 22; ellipsoid 4:1:1 11 to 14 and 30; box 4:1:1 13 and 42. The cone solve under gravity
+  gives a median of 3 degrees for the ellipsoid 4:1:1, so the two routes differ for long grains.
+  A lasting contact that sticks is iterated until the sliding is the rounding of the velocity. The
+  normal part is therefore taken out of $\mathbf v_t$ twice before it is normalised, and a contact
+  without any sideways response gets no friction: otherwise the direction is noise, or 0/0.
+  The tangential restitution is not used without gravity; a step says so once in a `UserWarning` when
+  there is a friction. Gates: `tests/python/test_impulse_friction.py`,
   `tests/python/mpi/test_impulse_friction_mpi.py`. Up to 1.1.0 a separate pass took the bound from
   every listed pair in every iteration, touching or not, without the restitution: 0.64 to 5.9 times
   the right impulse in one collision, depending on the gap at the start of the step.

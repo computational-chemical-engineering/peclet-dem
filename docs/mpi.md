@@ -101,7 +101,9 @@ the coupled (serial) solution for any consistent copy count `k` (`docs/contact_s
 converge to np 1 to the float floor. At the default, finite adaptive-stop budget, trajectories
 agree with single-rank statistically, not bit-for-bit (numbers under *What is validated*).
 `forward_rotation=False` skips the ghost angular-velocity and quaternion forwards: for spheres without
-friction. With friction a rank would read the spin of a neighbour's grain from before the last exchange.
+friction. With friction a rank reads the spin of a neighbour's grain from before the last exchange. In a dense
+gas without gravity (3375 spheres, friction 0.5, restitution 1, np 4, 8 starts) the rotational energy came out
+1.0 +- 0.5 % higher; the translation did not differ, the energy never rose and the momentum held to 3e-9.
 
 Under Poisson (event-level) restitution two ranks can draw from one body's orphan account within
 one reconciliation interval; each active copy holds its *share* `B/k` of the owner's balance under
@@ -151,7 +153,7 @@ image within that band, not just one.
 | phase | form | policy | notes |
 |---|---|---|---|
 | Warm start | known impulses | applied on true masses before copies are seeded | none |
-| One-shot restitution and its friction, `g = 0` (colored GS) | event | **X** — one holder rank per sync interval; local hub copies mass-split (M) | reproduces serial to 0.03 % |
+| One-shot restitution and its friction, `g = 0` (colored GS) | event | **X** — one holder rank per sync interval; local hub copies mass-split (M) | reproduces serial to 0.03 % (measured without friction) |
 | PGS normal + cone + Poisson release, `g != 0` | projection | **M**, `ω_vel = 1` | |
 | Stabilization (one-sided, escalate, ordered) | projection | **M** | |
 | Multilevel: fine sweep + coarse cycle | projection + coarse accelerator | **M**; a folded hub's copies are one coarse vertex of mass `a·m/k` | |
@@ -196,7 +198,7 @@ oracle, G6 race-freedom):
   pile geometry) match to their tolerances. The C++ `demstep_*` ctests are the tolerance-based
   statement of the same thing.
 - `momentum_*` gates conservation (dP ≤ 1e-6, CoM ≤ 1e-5 R, velocity-phase dL ≤ 1e-6 frictionless,
-  ≤ 1e-4 with friction) at np 1/2/4/8, and `ownership_*` gates that every contact
+  ≤ 1e-7 with friction without gravity) at np 1/2/4/8, and `ownership_*` gates that every contact
   is owned exactly once.
 
 ### Validation lessons carried into the Kokkos step
