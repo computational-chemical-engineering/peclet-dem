@@ -250,6 +250,13 @@ mass-split M under MPI):
   restitution stays reserved for newly formed contacts. Pair keys are built from `realIndices`
   single-rank and from **global ids** under MPI, so the ledger survives halo rebuilds and ownership
   migration.
+- **One row per pair.** On one rank a pair across a periodic side gives two manifolds, (A, image of B)
+  and (B, image of A); `step` solves the one whose body A has the lower index. Only that one has a key in
+  the ledger (`gatherWarmLambda`); the other one is stored under `~0`, which no search finds. Nothing else
+  writes keys. In 1.0.x and 1.1.0 the other one got the key too, with impulse 0, and half of the loaded
+  pairs across a side started each substep from zero (`test_pair_ledger`, `test_periodic_bed.py`).
+  Limit: in a box thinner than two grain diameters a pair can touch directly *and* across the side.
+  Those are two contacts with one key, and both start from the impulse of one of them.
 - **Closed pairs.** The solve takes a pair that touches at the start *or* at the predicted end of the
   substep, within $s = v_{rest}\,\Delta t + 10^{-4} R$; $v_{rest}$ is twice the speed that the forces on
   its bodies give in one substep, at least $2 g\,\Delta t$ (`src/contact_reach.hpp`). A pair not predicted

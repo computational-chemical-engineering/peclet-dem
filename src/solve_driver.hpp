@@ -1616,8 +1616,8 @@ inline void openVelocityWarmStart(Particles& P, int nm, int nBodies, const Hooks
             P.bodyOrphanVPeak, gidSorted, slotSorted, Hooks::distributed ? P.numReal : -1);
       }
     }
-    markPersistentManifolds(P.manifolds, nm, P.realIndices, keyIdx, P.prevPairKeys, P.prevPairCount,
-                            P.pairKeys, P.manifoldPersistent);
+    markPersistentManifolds(P.manifolds, nm, keyIdx, P.prevPairKeys, P.prevPairCount,
+                            P.manifoldPersistent);
     updateGroundedLevels(P.manifolds, nmVisible, P.realIndices, P.posPred, gHat, P.groundedLevel,
                          nBodies, /*sweeps*/ 8, /*decay*/ 8);
     // STAGED SOLVE (Guendelman): the main sweeps are fully momentum-conserving (side flags all

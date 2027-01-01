@@ -426,6 +426,7 @@ Changes:
      same, and colour 63 is only ever reached where today forces 62.
 2. **Periodic twin dedup** (velocity colourings, `realIdx(bodyA) > realIdx(bodyB) → −2`):
    - it stays on the single-rank path;
+   - the unsolved twin has no key in the warm-start ledger (only `gatherWarmLambda` writes keys);
    - under MPI it is **disabled** by a new argument `dedupTwins = !Hooks::distributed`, because
      ownership already excludes the non-owned twin from `[0, nmOwned)` (c771e07) and the §6.2 slot
      map would otherwise make the two rules disagree.

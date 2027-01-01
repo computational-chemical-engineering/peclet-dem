@@ -77,6 +77,9 @@ judgement call in the moment.
 - **A loaded pair stays in the velocity solve although the projection opened it** (`docs/deep_beds.md`):
   never take only the pairs predicted to overlap. 60 layers fell through themselves in 1.1.0. Open: a
   loaded pair whose gap adds up to the reach over several substeps still leaves, and the bed moves briefly.
+- **The ledger of stored impulses names a pair once.** Only `gatherWarmLambda` writes keys; the unsolved
+  manifold of a pair across a periodic side gets none. A second writer gave it the key with impulse 0:
+  half of those pairs started every substep from zero, and periodic beds crept (1.0.x, 1.1.0).
 - **Sleeping is an `invMassEff` / `invInertiaEff` swap around the solve call**, not a per-manifold
   mechanism. The small inverses are a relief inside the solve only: `freezeAsleep` runs again after it,
   because a sleeper that kept the push of its awake neighbours crept into the wall and the sleepers
