@@ -239,11 +239,10 @@ struct Tol {
 static Tol tolOf(const std::string& mode) {
   if (mode == "cluster")  // np 1: 2.8e-9 / 3e-7 / 3e-9; broken >= 3.3e-3
     return {1e-6, 1e-5, 1e-5, -1, 1e-6};
-  if (mode == "cluster_friction")  // midpoint arms (WO-1): dLvel <= 6.4e-9 at np 1..8 (was 1.9e-5)
+  // One application point for both bodies: dLvel <= 6.4e-9 at np 1..8 (with two arms 1.9e-5).
+  if (mode == "cluster_friction" || mode == "cluster_sync3" || mode == "cluster_norot")
     return {1e-6, 1e-5, 1e-5, -1, 1e-7};
-  if (mode == "cluster_sync3" || mode == "cluster_norot")
-    return {1e-6, 1e-5, 1e-5, -1, 1e-4};  // the serial legacy-friction floor dLvel was 1.9e-5
-  if (mode == "cluster_pgs")              // free-fall float accumulation floor dP 7.9e-7 at np 1
+  if (mode == "cluster_pgs")  // free-fall float accumulation floor dP 7.9e-7 at np 1
     return {5e-6, 1e-5, 1e-5, -1, 1e-6};
   if (mode == "cluster_pgs_e")  // WO-C1: the §1 free-fall conservation gates (plus KEGATE)
     return {5e-6, 1e-5, 1e-5, -1, 1e-6};

@@ -1,8 +1,8 @@
 """Friction at zero gravity under the distributed step: the friction of a collision belongs to its normal impulse, and
 only the rank that fires the impulse applies it.
 
-Pairs of spheres meet across the faces between the ranks, each pair once inside one block and once split over two:
-every rank count must give the impulse of one rigid-body impact (the same number as `test_impulse_friction.py`). A gas
+Pairs of spheres meet across the faces between the ranks, each pair once inside one block and once split over two,
+also across the faces of a periodic box: every rank count must give the impulse of one rigid-body impact (the same number as `test_impulse_friction.py`). A gas
 must follow the run on one rank to the rounding of the sums. Before the repair the friction had its own pass with a
 bound from every listed pair and a division by the number of contacts of a body.
 
@@ -32,14 +32,14 @@ def _np(a):
     return np.asarray(a.get() if hasattr(a, "get") else a).astype(np.float64)
 
 
-def _run(comm, pos, vel, mu, e, dt, steps):
+def _run(comm, pos, vel, mu, e, dt, steps, periodic=False):
     """`steps` steps without gravity; all grains on all ranks, sorted by their mark (the inverse mass, 1 to 1e-4)."""
     n = len(pos)
     mine = np.arange(comm.rank, n, comm.size)
     s = dem.Simulation(4 * n + 64)
     s.initialize_shape("sphere", radius=R)
     s.set_domain((0.0,) * 3, (W,) * 3)
-    s.set_periodic(False, False, False)
+    s.set_periodic(periodic, periodic, periodic)
     s.set_material_params(e, 0.0, mu)
     s.set_gravity((0.0, 0.0, 0.0))
     s.set_dt(dt)
@@ -51,7 +51,7 @@ def _run(comm, pos, vel, mu, e, dt, steps):
     if comm.size == 1:
         s.step(steps)
     else:
-        s.init_mpi(origin=(0.0,) * 3, extent=(W,) * 3, cells=(16,) * 3, periodic=(False,) * 3)
+        s.init_mpi(origin=(0.0,) * 3, extent=(W,) * 3, cells=(16,) * 3, periodic=(periodic,) * 3)
         s.enable_mpi_step()
         s.rebalance()
         s.step_mpi(steps)
@@ -83,14 +83,15 @@ def _pairs():
     return np.array(pos), np.array(vel)
 
 
-@skip_unless_mpi
-def test_a_pair_split_over_ranks_gets_the_impulse_of_one_impact():
+def _check_pairs(shift, periodic):
+    """Every pair against the exact impact and against the run on one rank, all pairs moved by `shift` along x and y."""
     comm = MPI.COMM_WORLD
     pos, vel = _pairs()
     gaps = np.linalg.norm(pos[:, None] - pos[None], axis=2) + 9.0 * np.eye(len(pos))
     assert np.sort(gaps, axis=1)[:, 1].min() > 1.3, "the pairs are independent"
     mu, e = 0.2, 0.5
-    got, one = (_run(c, pos, vel, mu, e, 1e-4, 200) for c in (comm, MPI.COMM_SELF))
+    start = (pos + np.array([shift, shift, 0.0])) % W
+    got, one = (_run(c, start, vel, mu, e, 1e-4, 200, periodic) for c in (comm, MPI.COMM_SELF))
     d, u = pos[1::2] - pos[::2], vel[::2] - vel[1::2]
     b, c, uu = (d * u).sum(1), (d * d).sum(1) - 4 * R * R, (u * u).sum(1)
     n = d - u * ((b - np.sqrt(b * b - uu * c)) / uu)[:, None]
@@ -103,16 +104,30 @@ def test_a_pair_split_over_ranks_gets_the_impulse_of_one_impact():
     dv = got[:, 3:6] - vel
     err = max(np.linalg.norm(dv[::2] - want, axis=1).max(), np.linalg.norm(dv[1::2] + want, axis=1).max())
     if comm.rank == 0:
-        print(f"np={comm.size}: {len(want)} pairs, {int((size < 0.999 * speed / 7.0).sum())} sliding, largest error of "
-              f"the impulse {err:.1e}, smallest tangential impulse {size.min():.3f}, against one rank "
+        print(f"np={comm.size}, shift {shift}: {len(want)} pairs, {int((size < 0.999 * speed / 7.0).sum())} sliding, "
+              f"largest error of the impulse {err:.1e}, smallest tangential impulse {size.min():.3f}, against one rank "
               f"{np.abs(got - one).max():.1e}")
     assert err < 0.03 * size.min() and np.abs(got - one).max() < 1e-5
 
 
 @skip_unless_mpi
+def test_a_pair_split_over_ranks_gets_the_impulse_of_one_impact():
+    _check_pairs(0.0, periodic=False)
+
+
+@skip_unless_mpi
+def test_a_pair_split_over_a_periodic_face_gets_the_impulse_of_one_impact():
+    """The same pairs, half of them now across the faces of a periodic box: between ranks or within one."""
+    _check_pairs(0.5 * W, periodic=True)
+
+
+@skip_unless_mpi
 def test_a_gas_follows_the_run_on_one_rank():
     """Thin enough that no grain is hit twice in one step: there the order of the two hits, which depends on the
-    blocks of the ranks, decides the outcome, with friction and without."""
+    blocks of the ranks, decides the outcome, with friction and without.
+
+    A check of the ranks, not of the law: up to 1.1.0 the friction was wrong but the same on every number of ranks, and
+    this test passes there. The size of the friction is checked by the pairs above and in `test_impulse_friction.py`."""
     comm = MPI.COMM_WORLD
     rng = np.random.default_rng(3)
     q = (np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3) + 0.5) * 1.5 + 2.0
@@ -131,4 +146,6 @@ def test_a_gas_follows_the_run_on_one_rank():
 
 
 if __name__ == "__main__":
-    script_main(test_a_pair_split_over_ranks_gets_the_impulse_of_one_impact, test_a_gas_follows_the_run_on_one_rank)
+    script_main(test_a_pair_split_over_ranks_gets_the_impulse_of_one_impact,
+                test_a_pair_split_over_a_periodic_face_gets_the_impulse_of_one_impact,
+                test_a_gas_follows_the_run_on_one_rank)

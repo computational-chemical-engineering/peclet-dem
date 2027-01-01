@@ -32,13 +32,13 @@ def _np(a):
     return np.asarray(a.get() if hasattr(a, "get") else a).astype(np.float64)
 
 
-def _spheres(pos, vel, spin, radius, box, mu, e, dt):
+def _spheres(pos, vel, spin, radius, box, mu, e, dt, periodic=False):
     """Solid spheres of unit density; the largest radius is 0.5."""
     n, scale = len(pos), np.asarray(radius) / R
     s = dem.Simulation(n + 8)
     s.initialize_shape("sphere", radius=R)
     s.set_domain(ZERO, tuple(box))
-    s.set_periodic(False, False, False)
+    s.set_periodic(periodic, periodic, periodic)
     s.set_positions(_f32(pos))
     s.set_scales(_f32(scale))
     mass = 4.0 / 3.0 * np.pi * np.asarray(radius) ** 3
@@ -137,6 +137,34 @@ def test_two_spheres(mu, e):
         assert np.abs(w1[body] - w[body] - dw).max() < 0.02 * np.abs(dw).max(), "its torque"
 
 
+def test_a_pair_across_a_periodic_face():
+    """Pairs of unequal spheres with spin, their contact points on the faces, edges and the corner of a periodic box
+    (19 pairs) and inside it (8): each body gets the exact impulse once, with its torque."""
+    rng = np.random.default_rng(7)
+    box, mu, e = 12.0, 0.2, 0.5
+    mid = np.stack(np.meshgrid(*[np.arange(3) * 4.0] * 3, indexing="ij"), -1).reshape(-1, 3)
+    k = len(mid)
+    n, v = _directions(rng, np.resize(ANGLES, k))
+    r_a, r_b = np.full((k, 1), R), np.resize([0.5, 0.3], k)[:, None]
+    w = rng.normal(size=(2 * k, 3)) * 2.0
+    pos = np.concatenate([mid - (r_a + 1e-5) * n, mid + (r_b + 1e-5) * n]) % box
+    vel = np.concatenate([0.5 * v, -0.5 * v])
+    split = (np.abs(pos[:k] - pos[k:]) > 0.5 * box).any(1)
+    assert split.sum() >= 15, "the two centers of most pairs lie at opposite sides of the box"
+    s, mass = _spheres(pos, vel, w, np.concatenate([r_a, r_b])[:, 0], (box,) * 3, mu, e, 2e-4, periodic=True)
+    s.step(3)
+    v1, w1 = _state(s, 2 * k)
+    m_a, m_b = mass[:k, None], mass[k:, None]
+    jn, jt = _impact(n, v, w[:k], w[k:], r_a, r_b, m_a, m_b, mu, e)
+    for body, r, m, sign in ((slice(0, k), r_a, m_a, 1.0), (slice(k, 2 * k), r_b, m_b, -1.0)):
+        got = sign * m * (v1[body] - vel[body])
+        assert _report(f"across the faces, body {sign:+.0f}", got, jn + jt) < 0.02
+        got_t = got - np.sum(got * n, 1, keepdims=True) * n
+        assert np.linalg.norm(got_t - jt, axis=1).max() < 0.02 * np.linalg.norm(jt, axis=1).max()
+        dw = np.cross(r * n, jt) / (0.4 * m * r**2)
+        assert np.abs(w1[body] - w[body] - dw).max() < 0.02 * np.abs(dw).max(), "its torque"
+
+
 @pytest.mark.parametrize("wall", ["plane", "grid wall", "moving grid wall"])
 @pytest.mark.parametrize("mu,e", [(0.05, 1.0), (0.1, 0.5), (0.5, 0.9), (1.0, 0.0)])
 def test_sphere_on_a_wall(wall, mu, e):
@@ -218,7 +246,11 @@ def _solid(shape, resolution=None, points=2000):
 def test_shapes_rub_at_the_contact_point(shape, mu, slides):
     """An ellipsoid and a cube on its corner hit a plane obliquely. The spin they get is the torque of the whole
     impulse about the one contact point, which is known from the shape. With little friction the tangential part is
-    mu times the normal part, against the sliding; with much friction the contact point stands still."""
+    mu times the normal part, against the sliding; with much friction the contact point stands still.
+
+    The limit of the direction is a cosine of -0.9, 26 degrees. It sees friction that points the wrong way. It does not
+    see the angle that the law itself leaves between the friction and the sliding for bodies that are not spheres: 1 to
+    3 degrees here, more for long bodies (docs/solver_details.md)."""
     from scipy.spatial.transform import Rotation
     sh = _solid(shape)
     turn = Rotation.from_euler("xyz", [35.0, 25.0, 15.0], degrees=True)
@@ -256,6 +288,70 @@ def test_shapes_rub_at_the_contact_point(shape, mu, slides):
         assert j[:2] @ before < -0.9 * np.linalg.norm(j[:2]) * np.linalg.norm(before)
     else:
         assert across < mu and slip < 0.02 * np.linalg.norm(v0[:2])
+
+
+@pytest.mark.parametrize("mu,slides", [(0.1, True), (5.0, False)])
+def test_two_ellipsoids(mu, slides):
+    """Pairs of ellipsoids of different size and mass, each pair built from its contact point: a point of each surface,
+    turned until the two normals are opposite. Both bodies get the same impulse and its torque about that point. The
+    friction is mu times the normal part, against the sliding that the normal part leaves (within 26 degrees, as above),
+    or no sliding is left. The normal of the solver comes from the sampled shape and is off by up to half a degree."""
+    from scipy.spatial.transform import Rotation
+    rng = np.random.default_rng(9)
+    sh, k = _solid("ellipsoid"), 27
+    size = np.concatenate([np.ones(k), np.resize([1.0, 0.6], k)])
+    turn = Rotation.random(2 * k, random_state=4)
+    n, v = _directions(rng, np.full(k, 50.0))
+    d = turn.inv().apply(np.concatenate([n, -n]))  # the outward normals in the frames of the bodies
+    arm = turn.apply(size[:, None] * AXES**2 * d / np.linalg.norm(AXES * d, axis=1, keepdims=True))
+    mid = np.stack(np.meshgrid(*[np.arange(3)] * 3, indexing="ij"), -1).reshape(-1, 3) * 3.0 + 2.0
+    s = dem.Simulation(2 * k + 8)
+    _set_shape(s, sh)
+    s.set_domain(ZERO, (10.0,) * 3)
+    s.set_periodic(False, False, False)
+    s.set_positions(_f32(np.concatenate([mid - 1e-4 * n, mid + 1e-4 * n]) - arm))
+    s.set_quaternions(_f32(turn.as_quat()))
+    s.set_scales(_f32(size))
+    mass = size[:, None] ** 3
+    s.set_inv_mass(_f32(1.0 / mass[:, 0]))
+    unit = np.asarray(sh.inv_inertia_unit, float)
+    s.set_inv_inertia(_f32(unit / (mass * size[:, None] ** 2)))
+    vel = np.concatenate([0.5 * v, -0.5 * v])
+    s.set_velocities(_f32(vel))
+    s.set_gravity(ZERO)
+    s.set_material_params(0.5, 0.0, mu)
+    s.set_dt(1e-4)
+    s.set_solver_iterations(10, 50)
+    s.step(60)
+    v1, w1 = _state(s, 2 * k)
+    j = mass * (v1 - vel)
+
+    def spin(j):
+        return turn.apply(turn.inv().apply(np.cross(arm, j)) * unit / (mass * size[:, None] ** 2))
+
+    def sliding(vel, w):
+        point = vel + np.cross(w, arm)
+        slip = point[:k] - point[k:]
+        return slip - np.sum(slip * n, 1, keepdims=True) * n
+
+    jn = -np.sum(j[:k] * n, 1)
+    jt = j[:k] + jn[:, None] * n
+    normal = np.concatenate([-jn[:, None] * n, jn[:, None] * n])
+    before = sliding(vel + normal / mass, spin(normal))
+    ratio = np.linalg.norm(jt, axis=1) / jn
+    against = -np.sum(jt * before, 1) / np.linalg.norm(jt, axis=1) / np.linalg.norm(before, axis=1)
+    left = np.linalg.norm(sliding(v1, w1), axis=1).max() / np.linalg.norm(before, axis=1).max()
+    print(f"ellipsoids, mu {mu}: {k} pairs, sum of both impulses {np.abs(j[:k] + j[k:]).max():.1e}, tangential over "
+          f"normal {ratio.min():.4f} to {ratio.max():.4f}, cosine with the sliding {-against.min():.3f}, sliding left "
+          f"{left:.1e}")
+    assert jn.min() > 0.02, "every pair meets"
+    assert np.abs(j[:k] + j[k:]).max() < 1e-5 * jn.max(), "equal and opposite"
+    assert _report(f"ellipsoids, mu {mu}, spin", w1, spin(j)) < 0.06
+    if slides:
+        assert ratio == pytest.approx(np.full(k, mu), rel=0.1)
+        assert against.min() > 0.9
+    else:
+        assert ratio.max() < mu and left < 0.02
 
 
 def _pressed_cubes(pulls, sh, steps):
