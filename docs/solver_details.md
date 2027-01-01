@@ -323,6 +323,12 @@ is a projection-form update (mass-split M under MPI):
 | `'onesided'` | **default** — grounded held-lower-side impulses: arrests any collapse, at twice the main iteration budget, but is a momentum sink |
 | `'multilevel'` | the GraphMG pass (see below): momentum-conserving transport acceleration |
 
+The one-sided pass never pushes a sleeper (`computeSideFlags`): a pair whose upper grain sleeps stays
+symmetric, a sleeping lower grain may be the held side. The impulse that stops a sleeper of the mass
+`m / immovable_frac` against a held grain is that many times too large. The sleeper's motion is
+discarded, but the impulse stays in the pair ledger, and the next warm start applies it to both grains:
+an awake grain 37 times lighter got a kick of 2600 m/s in a bed where nothing fell faster than 6 m/s.
+
 Two further **measurement** modes live on the developer tier, `sim.diagnostics.set_stabilization`:
 `'escalate'` (plain symmetric colored sweeps up to 256 — provably correct, and the sweep count it
 needs bounds what the other passes must deliver) and `'ordered'` (level-ordered symmetric sweeps
@@ -470,8 +476,8 @@ asleep, and the first call says so once, on rank 0. A grounded real body whose m
 integration skipped). A manifold with both endpoints asleep (a static wall counts as asleep) drops
 out of the colouring, the sweeps and the multilevel hierarchy, so a fully settled bed collapses to
 the broad/narrow-phase floor. A sleeper's inverse mass and inverse inertia are multiplied by
-`immovable_frac` for the solve (0.01 by default, 0 = exactly immovable), a relief for an awake grain
-wedged between sleepers. The motion a sleeper gains there is not kept: it stays where it fell
+`immovable_frac` for the solve (0.01 by default, 0 = exactly immovable). The motion a sleeper gains
+there is not kept: it stays where it fell
 asleep, because its contacts with walls and other sleepers are not solved and would not push back.
 Waking is then a physics decision — a fast approaching neighbour, and optionally a lost contact
 (`wake_on_lost_contact`). The external forces and torques are read at the start of every substep

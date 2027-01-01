@@ -22,6 +22,11 @@
 //   towards one wall only : the limit is 1.41 (edge) and 1.22 (corner) times the threshold. In the
 //                           corner the slip gate, the same threshold on the tangential speed, is
 //                           the first to act.
+//
+// A sleeper takes no one-sided push: its motion is discarded after the solve and its inverse mass
+// is scaled down, so the impulse that stops it against a held grain is as many times too large, and
+// the awake grain would get it from the next warm start. With the upper body asleep the pair stays
+// symmetric; the lower one may be a sleeper.
 #include <cmath>
 #include <cstdio>
 #include <Kokkos_Core.hpp>
@@ -68,8 +73,9 @@ ManifoldC makeManifold(int n, F3 nrm, F3 tan, float fan) {
   return m;
 }
 
-/// Both gates on one manifold, through the solver's own computeVn0.
-Decision decide(const ManifoldC& m, F3 vA, F3 nrm) {
+/// Both gates on one manifold, through the solver's own computeVn0. `sleeper`: the body that sleeps
+/// (-1: none).
+Decision decide(const ManifoldC& m, F3 vA, F3 nrm, int sleeper = -1) {
   Kokkos::View<ManifoldC*, CpMem> man("man", 1);
   Kokkos::deep_copy(man, m);
   Kokkos::View<float* [3], CpMem> vel("vel", 2), ang("ang", 2), pos("pos", 2);
@@ -90,7 +96,9 @@ Decision decide(const ManifoldC& m, F3 vA, F3 nrm) {
   hr(1) = 1;
   Kokkos::deep_copy(real, hr);
   Kokkos::View<unsigned char*, CpMem> persistent("persistent", 1), grounded("grounded", 2),
-      flag("flag", 1);
+      flag("flag", 1), asleep("asleep", 2);
+  if (sleeper >= 0)
+    Kokkos::deep_copy(Kokkos::subview(asleep, sleeper), static_cast<unsigned char>(1));
   Kokkos::deep_copy(persistent, static_cast<unsigned char>(1));
   Kokkos::deep_copy(grounded, static_cast<unsigned char>(1));
   Kokkos::View<float*, CpMem> vn0("vn0", 1);
@@ -99,11 +107,13 @@ Decision decide(const ManifoldC& m, F3 vA, F3 nrm) {
              vt0);
 
   const F3 gHat{0.0f, 0.0f, -1.0f};
-  computeSideFlags(
-      man, 1, real,
-      ShockPropagation{
-          .persistent = persistent, .posPred = pos, .gHat = gHat, .grounded = grounded},
-      vel, /*riseThr=*/kThr, flag, vn0, /*approachThr=*/kThr);
+  computeSideFlags(man, 1, real,
+                   ShockPropagation{.persistent = persistent,
+                                    .posPred = pos,
+                                    .gHat = gHat,
+                                    .grounded = grounded,
+                                    .asleep = asleep},
+                   vel, /*riseThr=*/kThr, flag, vn0, /*approachThr=*/kThr);
   int elig = 0;
   Kokkos::parallel_reduce(
       "test_eligible", Kokkos::RangePolicy<CpExec>(0, 1),
@@ -185,6 +195,14 @@ int check(const char* name, const ManifoldC& m, float speed, F3 nrm, F3 tan) {
   return (okSide ? 0 : 1) + (okMl ? 0 : 1);
 }
 
+/// A slow pair with one sleeper: the side flag must be `want`.
+int checkSleeper(const char* name, F3 nrm, int sleeper, int want) {
+  const Decision r =
+      decide(makeManifold(1, nrm, F3{1, 0, 0}, 0.0f), scale3(nrm, 0.5f * kThr), nrm, sleeper);
+  std::printf("%-30s side flag %d %s\n", name, r.sideFlag, r.sideFlag == want ? "ok" : "FAIL");
+  return r.sideFlag == want ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -205,7 +223,12 @@ int main(int argc, char** argv) {
     bad += checkWalls("edge, one wall", 2, F3{1, 0, 0}, std::sqrt(2.0f));
     bad += checkWalls("corner, mean normal", 3, F3{h3, h3, h3}, 1.0f);
     bad += checkWalls("corner, one wall", 3, F3{1, 0, 0}, std::sqrt(1.5f));
-    std::printf("[ballistic_gate] %s: %d wrong decisions of 50 (exec: %s)\n", bad ? "FAIL" : "PASS",
+    const F3 down{0, 0, -1}, up{0, 0, 1};  // from A to B: A is the upper body, or the lower one
+    bad += checkSleeper("A on B, A asleep", down, 0, 0);
+    bad += checkSleeper("A on B, B asleep", down, 1, 1);
+    bad += checkSleeper("B on A, B asleep", up, 1, 0);
+    bad += checkSleeper("B on A, A asleep", up, 0, 2);
+    std::printf("[ballistic_gate] %s: %d wrong decisions of 54 (exec: %s)\n", bad ? "FAIL" : "PASS",
                 bad, CpExec::name());
   }
   Kokkos::finalize();

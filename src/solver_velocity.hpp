@@ -66,12 +66,22 @@ inline void countVelocityJacobi(Kokkos::View<const ManifoldC*, CpMem> manifolds,
 }
 
 /// Shock propagation for persistent loaded contacts (see solveVelocity): the persistence flags,
-/// predicted positions, gravity direction and grounded levels. Empty `persistent` = off.
+/// predicted positions, gravity direction and grounded levels. Empty `persistent` = off. `asleep`:
+/// the bodies whose motion the step discards after the solve (empty = none).
 struct ShockPropagation {
   Kokkos::View<const unsigned char*, CpMem> persistent;
   Kokkos::View<const float* [3], CpMem> posPred;
   F3 gHat = {};
   Kokkos::View<const unsigned char*, CpMem> grounded;
+  Kokkos::View<const unsigned char*, CpMem> asleep = {};
+
+  /// Whether the lower body `held` (velocity `v`) may be held as the ground while only `pushed`
+  /// takes the impulse: `held` is grounded and does not rise faster than `riseThr`, `pushed` is
+  /// awake.
+  KOKKOS_INLINE_FUNCTION bool holds(int held, int pushed, F3 v, float riseThr) const {
+    const bool awake = asleep.extent(0) == 0 || asleep(pushed) == 0;
+    return -dot3(v, gHat) <= riseThr && grounded(held) > 0 && awake;
+  }
 };
 
 /// The geometric and rise gate of shock propagation (see solveVelocity) for one persistent
@@ -870,6 +880,10 @@ inline std::tuple<double, float, int> restBankStats(Kokkos::View<const float*, C
 /// to the floor), so the correct per-substep impulse is only the ~m g dt refill, accumulated from
 /// zero -- warm-applying last substep's chain impulse one-sidedly would inject the whole column
 /// weight as upward velocity (measured: instant crush + churn from the inconsistent ledger).
+/// The other side must be able to take the push. A sleeper is not: it counts as 1 / immovable_frac
+/// times heavier and its motion is discarded, so the impulse that stops it against a held grain
+/// (that many times the momentum of the pair) has no meaning, but stays in the ledger, and the next
+/// warm start gives it to the awake grain below with its true mass.
 /// `shock`: the persistence flags, predicted positions, gravity direction and grounded levels.
 inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, int numManifolds,
                              Kokkos::View<const int*, CpMem> realIdx, const ShockPropagation& shock,
@@ -877,8 +891,7 @@ inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
                              Kokkos::View<unsigned char*, CpMem> sideFlag,
                              Kokkos::View<const float*, CpMem> vn0, float approachThr,
                              bool dedupTwins = true) {
-  const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent,
-                                                  grounded = shock.grounded;
+  const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent;
   const Kokkos::View<const float* [3], CpMem> posPred = shock.posPred;
   const F3 gHat = shock.gHat;
   using detail::ld3;
@@ -907,10 +920,9 @@ inline void computeSideFlags(Kokkos::View<const ManifoldC*, CpMem> manifolds, in
         const F3 dx = sub3(ldF3(posPred, m.bodyA), ldF3(posPred, m.bodyB));
         const float up = -(dx.x * gHat.x + dx.y * gHat.y + dx.z * gHat.z);  // >0: A above B
         const float thr = 0.3f * Kokkos::sqrt(dot3(dx, dx));
-        if (up > thr && -dot3(ld3(velPred, realB), gHat) <= riseThr && grounded(realB) > 0) {
+        if (up > thr && shock.holds(realB, realA, ld3(velPred, realB), riseThr)) {
           sideFlag(idx) = 1;
-        } else if (up < -thr && -dot3(ld3(velPred, realA), gHat) <= riseThr &&
-                   grounded(realA) > 0) {
+        } else if (up < -thr && shock.holds(realA, realB, ld3(velPred, realA), riseThr)) {
           sideFlag(idx) = 2;
         }
       });

@@ -292,15 +292,13 @@ class Simulation : public ShapeRegistry {
   /// grounded is put to sleep: velocity zeroed, integration skipped, and a manifold whose BOTH
   /// endpoints are asleep (a static wall counts) is excluded from the colouring / sweeps /
   /// multilevel hierarchy — so a settled bed collapses to the broad/narrow-phase floor. A sleeper
-  /// keeps a small POSITIVE inverse mass and inertia in the solve (sleepImmovableFrac x its own;
-  /// heavy but not perfectly rigid), so an awake body wedged between sleepers relieves against them
-  /// instead of the PGS normal impulse diverging; what it gains there is not kept, so it does not
-  /// move. It wakes only when disturbed (fast approaching neighbour, contact-set change).
+  /// keeps a small inverse mass and inertia in the solve (sleepImmovableFrac x its own); what it
+  /// gains there is not kept, so it does not move. It wakes only when disturbed (fast approaching
+  /// neighbour, contact-set change).
   /// Requires gravity on, no external (CFD-DEM drag) force and no wall with a surface velocity; not
   /// part of the distributed step (takeSleepingNotice). wake_on_lost_contact additionally wakes a
   /// sleeper whose support disappeared (rule (b)); immovable_frac is the sleeper's effective
-  /// inverse-mass fraction in the solve (0 = exactly immovable; the default 0.01 keeps it 100x a
-  /// grain's mass but not infinitely rigid).
+  /// inverse-mass fraction in the solve (0 = exactly immovable; the default 0.01: 100 x its mass).
   void setSleeping(bool enabled, float threshold_scale = 2.0f, int consecutive = 64,
                    float wake_scale = 40.0f, bool wake_on_lost_contact = false,
                    float immovable_frac = 0.01f) {

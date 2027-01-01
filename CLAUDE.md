@@ -72,7 +72,9 @@ judgement call in the moment.
   mechanism. The small inverses are a relief inside the solve only: `freezeAsleep` runs again after it,
   because a sleeper that kept the push of its awake neighbours crept into the wall and the sleepers
   behind it. Scale mass and inertia together: a sleeper with its full inverse inertia turns along
-  under friction and keeps the grains on it moving.
+  under friction and keeps the grains on it moving. And never push a sleeper one-sidedly
+  (`computeSideFlags`): the impulse for its 100-fold mass stays in the ledger and the next warm start
+  throws the light awake grain below it out of the bed. Gates: `test_mixed_beds.py`, `test_ballistic_gate`.
 - **Whatever the caller does to a sleeping bed wakes it in the same substep** (`beginSleepStep`,
   `src/solve_driver.hpp`). External forces, torques and writes to a body's state (awake or asleep) are
   read from the DATA, because they also come in through the zero-copy views: never go back to flags in

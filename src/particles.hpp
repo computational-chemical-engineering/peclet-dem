@@ -348,12 +348,11 @@ struct Particles {
   // rule (b): wake on a LOST contact (support removed); set_sleeping(wake_on_lost_contact=)
   bool sleepWakeLostContact = false;
   // Effective fraction of a sleeper's inverse mass and inertia for the solve (0 = exactly
-  // immovable). A small POSITIVE value keeps the sleeper very heavy but not infinitely rigid, so an
-  // awake body wedged at a frozen-pocket boundary can relieve against it instead of the PGS normal
-  // impulse diverging (trapped-between-two-rigid-constraints blow-up that a settling column
-  // reliably hit, ejected via the friction cone to NaN). The motion it gives the sleeper is not
-  // kept (freezeAsleep after the solve) and both-asleep interior manifolds are still fully excluded
-  // (the speed win). 0.01 = sleeper 100x a grain's mass. set_sleeping(immovable_frac=) overrides.
+  // immovable): with 0.01 a sleeper counts as 100 times heavier, as part of the bed it rests in.
+  // The motion the solve gives it is not kept (freezeAsleep). An impulse computed with this mass
+  // must never reach an awake grain: the one-sided pass therefore pushes no sleeper
+  // (computeSideFlags). It did, and beds with sleepers blew up, the worse the smaller the fraction
+  // and the lighter the awake grain. set_sleeping(immovable_frac=) overrides.
   float sleepImmovableFrac = 0.01f;
   bool extTorqueActive = false;  // set_external_torques until cleared: no sleeping, zeros included
   bool wallMoves = false;        // a wall has a surface velocity (set_wall_velocity): no sleeping

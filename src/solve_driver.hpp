@@ -1022,13 +1022,16 @@ inline void stabilizeOneSided(Particles& P, int nm, const Hooks& hooks, CpExec& 
   const auto& velCons = ctx.velCons;
   const auto& stopsOn = ctx.stopsOn;
   const auto& fusedOff = ctx.fusedOff;
-  computeSideFlags(P.manifolds, nm, P.realIndices,
-                   ShockPropagation{.persistent = P.manifoldPersistent,
-                                    .posPred = P.posPred,
-                                    .gHat = gHat,
-                                    .grounded = P.groundedLevel},
-                   P.velPred, 8.0f * P.dt * gMagP, P.sideFlags, P.vn0, 8.0f * P.dt * gMagP,
-                   /*dedupTwins*/ !Hooks::distributed);
+  computeSideFlags(
+      P.manifolds, nm, P.realIndices,
+      ShockPropagation{.persistent = P.manifoldPersistent,
+                       .posPred = P.posPred,
+                       .gHat = gHat,
+                       .grounded = P.groundedLevel,
+                       .asleep = ctx.sleepOn ? Kokkos::View<const unsigned char*, CpMem>(P.asleep)
+                                             : Kokkos::View<const unsigned char*, CpMem>()},
+      P.velPred, 8.0f * P.dt * gMagP, P.sideFlags, P.vn0, 8.0f * P.dt * gMagP,
+      /*dedupTwins*/ !Hooks::distributed);
   // Arrest budget: 2x the main budget -- the pass must out-pace a violent collapse, and it
   // only ever runs when the residual says one is happening (adaptive stop ends it early).
   auto emitOsIter = [&] {
