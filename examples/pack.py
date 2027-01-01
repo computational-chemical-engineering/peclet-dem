@@ -52,7 +52,7 @@ def pack_spheres(N=800, phi_ref=0.68, radius=0.5, friction=0.0, temperature=1.0,
     s.set_domain((-half, -half, -half), (half, half, half))
     s.set_periodic(True, True, True)
     s.set_gravity((0.0, 0.0, 0.0))
-    s.set_material_params(rest_pre, 1.0, friction)
+    s.set_material_params(rest_pre, 0.0, friction)
     s.set_solver_iterations(iters, iters)
     pos = rng.uniform(-half, half, (N, 4)).astype(np.float32); pos[:, 3] = 1.0
     s.set_positions(pos)
@@ -68,7 +68,7 @@ def pack_spheres(N=800, phi_ref=0.68, radius=0.5, friction=0.0, temperature=1.0,
     s.set_dt(dt)
     for step in range(int(limit_time / dt)):
         if step == cooling_step:
-            s.set_material_params(rest_post, 1.0, friction)
+            s.set_material_params(rest_post, 0.0, friction)
             s.set_thermostat(0.0, 1.0e4 * dt)
         s.step()
         mo = overlap_frac()

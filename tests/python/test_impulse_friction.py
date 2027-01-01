@@ -10,6 +10,7 @@ Each scene holds many independent impacts, far apart.
 """
 import functools
 import itertools
+import warnings
 
 import numpy as np
 import pytest
@@ -302,6 +303,45 @@ def test_a_sticking_contact_stays_finite(resolution, points):
           f"{np.abs(moved).max():.1e}, NaN {int(np.isnan(v).any(1).sum())} of {len(pulls)}")
     assert np.isfinite(v).all() and np.isfinite(w).all() and np.isfinite(moved).all()
     assert np.abs(moved).max() < 1e-3 and np.abs(v).max() < 1e-2
+
+
+def _rubbing(tangent=0.5, mu=0.0, gravity=0.0):
+    rest = np.zeros((2, 3))
+    s = _spheres(np.array([[3.0, 4.0, 4.0], [5.0, 4.0, 4.0]]), rest, rest, [R, R], (8.0,) * 3, mu, 0.5, 1e-4)[0]
+    s.set_material_params(0.5, tangent, mu)
+    s.set_gravity((0.0, 0.0, -gravity))
+    return s
+
+
+def _tangent_messages(s, step):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for _ in range(3):
+            step(1)
+    got = [w for w in caught if "restitution_tangent" in str(w.message)]
+    assert all(w.category is UserWarning and w.filename == __file__ for w in got)
+    return len(got)
+
+
+@pytest.mark.parametrize("where", ["global", "wall", "pair"])
+def test_a_tangential_restitution_without_gravity_says_so_once(where):
+    """It has no effect there. The friction that makes it matter can be global, of a wall or of a material pair."""
+    s = _rubbing(mu=0.3 if where == "global" else 0.0)
+    if where == "wall":
+        build_wall_sdf(lambda p: p[:, 2], ((-1.0,) * 3, (9.0,) * 3), resolution=(11, 11, 11)).add_to(s, friction=0.3)
+    elif where == "pair":
+        s.set_material_ids([0, 1])
+        s.set_pair_material(0, 1, 0.5, 0.3)
+    assert _tangent_messages(s, s.step) == 1
+    assert _tangent_messages(s, s.step) == 0, "once per simulation"
+
+
+def test_no_message_where_the_tangential_restitution_acts_or_nothing_rubs():
+    for settings in ({"mu": 0.0}, {"mu": 0.3, "tangent": 0.0}, {"mu": 0.3, "gravity": 9.81}):
+        s = _rubbing(**settings)
+        assert _tangent_messages(s, s.step) == 0, settings
+    s = _rubbing(mu=0.3)
+    assert _tangent_messages(s, s.relax) == 0, "no dynamics"
 
 
 def _gas(m, mu, e, seed=3):

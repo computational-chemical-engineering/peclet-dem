@@ -100,6 +100,19 @@ void warnAboutPoisson(Simulation& s) {
         "energy without bound (a settled or a falling bed did not). The model is meant for impacts "
         "on beds. set_restitution_model('newton'), the default, does not gain energy.");
 }
+void warnAboutTangent(Simulation& s) {
+  if (s.takeTangentNotice())
+    warnAfterSteps(
+        "restitution_tangent (set_material_params) has no effect without gravity: the friction of "
+        "a collision can stop the sliding of the contact point, not reverse it. Set it to 0 to "
+        "silence this message.");
+}
+// What step and step_mpi have to say after their steps.
+void warnAfterImpulseSteps(Simulation& s) {
+  warnWithoutVelocitySolve(s);
+  warnAboutPoisson(s);
+  warnAboutTangent(s);
+}
 
 }  // namespace
 
@@ -409,7 +422,9 @@ NB_MODULE(_dem, m) {
           "The friction of a collision is bounded by friction times its normal impulse, the "
           "restitution included, with gravity and without. restitution_tangent is the fraction of "
           "the sliding velocity that a collision reverses, within the same bound; only step and "
-          "step_mpi under gravity use it, at zero gravity it has no effect.")
+          "step_mpi under gravity use it. At zero gravity it has no effect, and a step with a "
+          "friction "
+          "above 0 (here, of a wall or of a material pair) says so once in a UserWarning.")
       .def(
           "set_material_ids",
           [](Simulation& s, const std::vector<int>& ids) {
@@ -720,8 +735,7 @@ NB_MODULE(_dem, m) {
           "step",
           [](Simulation& s, int n) {
             s.step(n);
-            warnWithoutVelocitySolve(s);
-            warnAboutPoisson(s);
+            warnAfterImpulseSteps(s);
           },
           nb::arg("n") = 1,
           "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
@@ -927,7 +941,14 @@ NB_MODULE(_dem, m) {
           "exact at any value -- a body updated from several places is solved through copies, "
           "mass-split for the projection-form phases and exclusively held by one rank per sync "
           "interval for the g = 0 one-shot restitution sweep -- larger sync_every means more lag, "
-          "fewer messages), rotation forwarding, the load-rebalance interval in steps (0 = fixed "
+          "fewer messages), forward_rotation (False does not send the changes of spin and "
+          "orientation "
+          "within a step to the ghosts: for spheres without friction only. With friction a grain "
+          "at "
+          "a rank face then rubs against the spin from before the last exchange; the momentum "
+          "stays "
+          "exact, the rotational energy of a dense gas came out 1.0 +- 0.5 % higher), the "
+          "load-rebalance interval in steps (0 = fixed "
           "decomposition; every step also votes, in the same reduction as the band, whether any "
           "body has drifted more than the slack outside its owner's block, and migrates it if so "
           "-- ownership is therefore not fixed across a run, and ghost selection uses the "
@@ -944,8 +965,7 @@ NB_MODULE(_dem, m) {
                   "distributed step has no sleeping: settled particles stay awake, "
                   "unlike in step(). Call set_sleeping(False) to state that and silence "
                   "this message.");
-            warnWithoutVelocitySolve(s);
-            warnAboutPoisson(s);
+            warnAfterImpulseSteps(s);
           },
           nb::arg("n") = 1,
           "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "

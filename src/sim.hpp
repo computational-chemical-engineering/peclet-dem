@@ -217,12 +217,8 @@ class Simulation : public ShapeRegistry {
   /// force acts. A contact then holds a body through the position solve only, and its velocity
   /// keeps growing. The binding turns it into a warning.
   bool takeVelocityNotice() {
-    if (velocityNoticeGiven_ || P_.velocityIterations > 0)
+    if (velocityNoticeGiven_ || P_.velocityIterations > 0 || !firstRank())
       return false;
-#ifdef PECLET_DEM_MPI
-    if (halo_->rank() != 0)
-      return false;
-#endif
     velocityNoticeGiven_ = gravityOn(P_) || (outsideChanges(P_) & kLoaded);
     return velocityNoticeGiven_;
   }
@@ -230,15 +226,22 @@ class Simulation : public ShapeRegistry {
   /// with a restitution above 0: a dense, moving packing can then gain kinetic energy without
   /// bound (docs/deep_beds.md). The binding turns it into a warning.
   bool takePoissonNotice() {
-    if (poissonNoticeGiven_ || P_.restitutionModel != 1 || P_.velocityIterations <= 0)
+    if (poissonNoticeGiven_ || P_.restitutionModel != 1 || P_.velocityIterations <= 0 ||
+        !firstRank())
       return false;
-#ifdef PECLET_DEM_MPI
-    if (halo_->rank() != 0)
-      return false;
-#endif
     poissonNoticeGiven_ =
         gravityOn(P_) && std::max(P_.restitutionNormal, pairRestitutionMax_) > 0.0f;
     return poissonNoticeGiven_;
+  }
+  /// True ONCE, on rank 0: a tangential restitution is set and contacts can rub (the global
+  /// material, a wall or a material pair has a friction), but there is no gravity, and only the
+  /// cone solve under gravity uses the tangential restitution. The binding turns it into a warning.
+  bool takeTangentNotice() {
+    if (tangentNoticeGiven_ || P_.restitutionTangent == 0.0f || P_.velocityIterations <= 0 ||
+        !firstRank())
+      return false;
+    tangentNoticeGiven_ = !gravityOn(P_) && impulseFrictionOn(P_);
+    return tangentNoticeGiven_;
   }
   // Select the single-GPU collision solves: true (default) = colored Gauss–Seidel for both the
   // restitution and the overlap solve, false = count-averaged Jacobi (legacy). For A/B validation.
@@ -418,7 +421,7 @@ class Simulation : public ShapeRegistry {
   float dt() const { return P_.dt; }
   int capacity() const { return P_.capacity; }
   // restitution_tangent: the cone solve (gravity on) only; the g = 0 one-shot and step_hertz do not
-  // use it.
+  // use it (takeTangentNotice).
   // NOTE (found via peclet-examples/stirred-column, 2026-08-30): the DEFAULT body-body material is
   // frictionless. add_analytic_wall / add_sdf_wall set the particle-WALL material only, so a bed
   // more than a few layers deep with the default body-body friction behaves like a liquid -- it
@@ -1122,10 +1125,19 @@ class Simulation : public ShapeRegistry {
   bool dtSet_ = false;  // set_dt was called: every stepper checks it (no silent default)
   bool velocityNoticeGiven_ = false;  // takeVelocityNotice: once per simulation
   bool poissonNoticeGiven_ = false;   // takePoissonNotice: once per simulation
+  bool tangentNoticeGiven_ = false;   // takeTangentNotice: once per simulation
   float pairRestitutionMax_ = 0.0f;   // largest restitution given to setPairMaterial
 #ifdef PECLET_DEM_MPI
   bool sleepingNoticeGiven_ = false;  // takeSleepingNotice: once per simulation
 #endif
+  /// The rank that speaks for all: 0, also without MPI and before init_mpi.
+  bool firstRank() const {
+#ifdef PECLET_DEM_MPI
+    return halo_->rank() == 0;
+#else
+    return true;
+#endif
+  }
   void requireDt(const char* who) const {
     if (!dtSet_)
       throw std::runtime_error(std::string(who) +

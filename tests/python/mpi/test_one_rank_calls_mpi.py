@@ -144,6 +144,18 @@ def test_velocity_solve_notice():
     assert got == [1] + [0] * (comm.size - 1), f"one notice, on rank 0 only; got {got}"
 
 
+@skip_unless_mpi
+def test_tangential_restitution_notice():
+    """A tangential restitution without gravity, with a friction: one message, on rank 0."""
+    comm = MPI.COMM_WORLD
+    s = _pair(_mine(comm), distributed=True)
+    assert _messages(s, 2, "restitution_tangent") == [], "the pair has no friction"
+    s.set_material_params(1.0, 1.0, 0.3)
+    got = comm.allgather(len(_messages(s, 3, "restitution_tangent")))
+    assert got == [1] + [0] * (comm.size - 1), f"one notice, on rank 0 only; got {got}"
+
+
 if __name__ == "__main__":
     script_main(test_one_rank_steppers_refuse_or_agree, test_sleeping_notice,
-                test_a_notice_turned_into_an_error_stops_no_rank, test_velocity_solve_notice)
+                test_a_notice_turned_into_an_error_stops_no_rank, test_velocity_solve_notice,
+                test_tangential_restitution_notice)
