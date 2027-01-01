@@ -90,6 +90,13 @@ one third full, 0.2 rad per time: angle of the center of mass / mean speed (24 r
 - A strong external force can keep a bed bouncing as one block (rule 2 knows gravity only): 20 layers, 12
   wide, pressed on a ceiling with net 3 weights move at 0.65 to 0.73, with net 1 weight at 0.24 to 0.31 (2
   starts each; 6 wide they rest). Before: 6.1 at net 3 weights, grains 1.1 to 1.3 d inside each other.
+- **Mass ratio of 100 and more between touching grains (open).** The one-sided pass can push a heavy
+  grain against a light one below it that still rises, and the next warm start throws the light one. 5 beds
+  each, sleeping on: 20 % of the grains 100 times heavier, 1 or 2 of 720 grains leave the box in 4 beds;
+  two sizes, radius ratio 5, one bed of 5 blew up at dt 0.005 (18 times the speed of free fall), none at
+  0.0025 (up to 1.9 times, 2 grains out). Sleeping off: at most 2.0 times, one grain out, but the beds are
+  not at rest after 7.5 to 20 time units (mean speed 0.01 to 0.25). 1.1.0 is worse. Up to a ratio of 37
+  (radius ratio 3.3, or 30 times heavier) no fault, with and without sleeping.
 - **Sleeping** can freeze a free stack that should fall: 10 x 10 x 4 grains without walls, 399 of 400
   asleep and standing (1 start); with `set_sleeping(False)` it falls.
 - At friction 0 a deep bed holds but does not rest (speed 0.3 to 0.5, 3 starts).
