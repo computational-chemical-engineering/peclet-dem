@@ -1940,12 +1940,14 @@ inline void demSolveContacts(Particles& P, int nc, int nm, int nBodies,
   // Warm-started PGS velocity solve (|g| > 0): gather each manifold's previous-substep converged
   // push impulse by pair key, record the pre-solve approach (restitution bias), and apply the warm
   // impulses up front -- a static pile's force network is re-established in ~one sweep. g = 0
-  // keeps the original one-shot colored-GS path bit-identical (HCS, growth packing).
+  // keeps the original one-shot colored-GS path (HCS, growth packing), without friction
+  // bit-identical.
   const bool usePGS = usePersistPre && P.velocityUseGS;
   // The g = 0 one-shot fires ONE impulse per manifold: give each grid-SDF manifold one refined
   // contact point (the deepest point of the probe body's surface in its target) instead of the
   // centroid of its active shell points (docs/impulse_contact_point.md; contact_point.hpp). The
-  // PGS path, friction and the per-contact position phase are untouched (D4).
+  // friction of the one-shot acts there too (ImpulseFriction); the PGS path with its friction and
+  // the per-contact position phase are untouched (D4).
   if (P.velocityUseGS && !usePGS && P.velocityIterations > 0)
     refineOneShotContactPoints(P, nc, nm);
   // Rank-level X (§1.4, WO-6): the g = 0 one-shot on a rank that exchanges, when the rank graph
