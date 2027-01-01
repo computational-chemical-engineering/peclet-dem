@@ -538,15 +538,17 @@ inline void hertzShapePairForces(Kokkos::View<const int* [2], CpMem> pairs, int 
                                  Kokkos::View<float*, CpMem> snPrev,
                                  Kokkos::View<float* [3], CpMem> force,
                                  Kokkos::View<float* [3], CpMem> torque) {
-  const Kokkos::View<const float* [3], CpMem> pos = bodies.pos, vel = bodies.vel,
-                                              angVel = bodies.angVel;
+  const Kokkos::View<const float* [3], CpMem> pos = bodies.pos;
+  const Kokkos::View<const float* [3], CpMem> vel = bodies.vel;
+  const Kokkos::View<const float* [3], CpMem> angVel = bodies.angVel;
   const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
   const Kokkos::View<const float* [4], CpMem> quat = shp.quat;
   const Kokkos::View<const float*, CpMem> scale = shp.scale;
   const ScalarI shapeId = shp.shapeId;
   const Kokkos::View<const ShapeDesc*, CpMem> shapes = shp.shapes;
   const ShellView shell = shp.shell;
-  const float globalScale = shp.globalScale, contactRadiusFrac = shp.contactRadiusFrac;
+  const float globalScale = shp.globalScale;
+  const float contactRadiusFrac = shp.contactRadiusFrac;
   const MatIdView matId = mat.matId;
   const PairTableView pairTable = mat.pairTable;
   const float eGlobal = mat.eGlobal, muGlobal = mat.muGlobal;

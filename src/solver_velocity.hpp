@@ -131,7 +131,8 @@ inline void solveVelocity(
   const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
   const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
   const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
-  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred, angVelPred = pred.angVelPred;
+  const Kokkos::View<const float* [3], CpMem> velPred = pred.velPred;
+  const Kokkos::View<const float* [3], CpMem> angVelPred = pred.angVelPred;
   const Kokkos::View<const unsigned char*, CpMem> persistent = shock.persistent,
                                                   grounded = shock.grounded;
   const Kokkos::View<const float* [3], CpMem> posPred = shock.posPred;
@@ -659,7 +660,8 @@ inline void updateRestitutionBank(Kokkos::View<const ManifoldC*, CpMem> manifold
                                   Kokkos::View<const float*, CpMem> restRel,
                                   bool dedupTwins = true) {
   const Kokkos::View<const float*, CpMem> lambdaAcc = ledger.lambda;
-  const Kokkos::View<float*, CpMem> restBank = ledger.restBank, restVPeak = ledger.restVPeak;
+  const Kokkos::View<float*, CpMem> restBank = ledger.restBank;
+  const Kokkos::View<float*, CpMem> restVPeak = ledger.restVPeak;
   const Kokkos::View<const float*, CpMem> invMass = bodies.invMass;
   const Kokkos::View<const float* [3], CpMem> invInertia = bodies.invInertia;
   const Kokkos::View<const float* [4], CpMem> quat = bodies.quat;
