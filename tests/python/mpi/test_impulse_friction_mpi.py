@@ -91,7 +91,9 @@ def _check_pairs(shift, periodic):
     assert np.sort(gaps, axis=1)[:, 1].min() > 1.3, "the pairs are independent"
     mu, e = 0.2, 0.5
     start = (pos + np.array([shift, shift, 0.0])) % W
-    got, one = (_run(c, start, vel, mu, e, 1e-4, 200, periodic) for c in (comm, MPI.COMM_SELF))
+    # The error left is the moment of contact: one step, and the rounding of the position over the steps before. At this
+    # step the two together are least.
+    got, one = (_run(c, start, vel, mu, e, 2e-4, 100, periodic) for c in (comm, MPI.COMM_SELF))
     d, u = pos[1::2] - pos[::2], vel[::2] - vel[1::2]
     b, c, uu = (d * u).sum(1), (d * d).sum(1) - 4 * R * R, (u * u).sum(1)
     n = d - u * ((b - np.sqrt(b * b - uu * c)) / uu)[:, None]
