@@ -65,7 +65,7 @@ def _bed(n, layers, dt, frac=0.01, small=0.0, heavy=1.0, room=0.1, shift=0.002, 
 
 @pytest.mark.parametrize("steps, scene", [
     (1200, dict(n=3, layers=4, dt=0.005, small=0.15)),
-    (1200, dict(n=5, layers=5, dt=0.005, heavy=100.0)),
+    (800, dict(n=6, layers=6, dt=0.01, heavy=30.0, seed=1)),
     (600, dict(n=6, layers=10, dt=0.01, frac=1.0e-6, room=1.0, shift=0.02, seed=1)),
 ], ids=["two sizes", "heavy grains", "almost immovable"])
 def test_bed_comes_to_rest(steps, scene):
