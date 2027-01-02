@@ -218,13 +218,17 @@ endforeach()
 
 
 # WO-12 (docs/contact_solve_framework.md §13.5): the accumulated position projection's fixed point
-# is unique -- the converged overlap-only substep agrees across rank counts to 1e-4 R.
+# is unique -- the converged overlap-only substep agrees across rank counts to 1e-4 R. One thread
+# per rank: each run then repeats its digits (4.7e-5 R at np 8). With two threads the order of the
+# atomic sums differs from run to run and the same test gave 5e-5 R in the middle, but also 1.02e-4
+# and 1.39e-4, which says nothing about the rank counts.
 foreach(np 2 4 8)
   add_test(NAME position_agreement_np${np}
            COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/position_agreement.sh ${MPIEXEC_EXECUTABLE}
                    ${_mpi_preflags} -- $<TARGET_FILE:test_momentum_mpi> ${np}
                    ${CMAKE_CURRENT_BINARY_DIR}/position_agreement_np${np})
-  set_tests_properties(position_agreement_np${np} PROPERTIES PROCESSORS ${np} LABELS mpi)
+  set_tests_properties(position_agreement_np${np} PROPERTIES PROCESSORS ${np} LABELS mpi
+                       ENVIRONMENT OMP_NUM_THREADS=1)
 endforeach()
 # ring_collide (docs/contact_physics_followups.md §3.4, §6 G-B2, WO-B2): the overlap-free tube
 # scene. Conservation is gated with the momentum_* modes above; here its feasibility -- with the
