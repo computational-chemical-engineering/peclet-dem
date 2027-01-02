@@ -19,9 +19,9 @@ LO, EXTENT, CELLS = (-4.0, -2.0, -2.0), (8.0, 4.0, 4.0), (32, 16, 16)
 STEPS, DT = 100, 0.01  # each sphere travels 1.0 = its diameter; they touch after 0.5
 
 
-def _pair(bodies, distributed, gravity=(0.0, 0.0, 0.0)):
+def _pair(bodies, distributed, gravity=(0.0, 0.0, 0.0), periodic=(False, False, False)):
     """The spheres `bodies` (0 left, 1 right, 0.5 off the centre plane) approaching head-on."""
-    s = dem.Simulation(4)
+    s = dem.Simulation(4 if not any(periodic) else 64)  # room for the images
     s.set_domain(LO, tuple(a + b for a, b in zip(LO, EXTENT)))
     s.set_periodic(False, False, False)
     s.initialize_shape("sphere", radius=0.5)
@@ -33,7 +33,7 @@ def _pair(bodies, distributed, gravity=(0.0, 0.0, 0.0)):
     s.set_positions(np.column_stack([side, zero, zero]).astype(np.float32).reshape(-1, 3))
     s.set_velocities(np.column_stack([-side, zero, zero]).astype(np.float32).reshape(-1, 3))
     if distributed:
-        s.init_mpi(origin=LO, extent=EXTENT, cells=CELLS, periodic=(False, False, False))
+        s.init_mpi(origin=LO, extent=EXTENT, cells=CELLS, periodic=periodic)
         s.enable_mpi_step()
     s.set_dt(DT)
     return s
@@ -155,7 +155,20 @@ def test_tangential_restitution_notice():
     assert got == [1] + [0] * (comm.size - 1), f"one notice, on rank 0 only; got {got}"
 
 
+@skip_unless_mpi
+def test_thin_periodic_side_notice():
+    """The side y of init_mpi is 4 long; the larger sphere is on the last rank that has one. At a
+    diameter of 2 (limit 4.1) one message, on rank 0; none at 1.9 (3.895) or if y is not periodic."""
+    comm = MPI.COMM_WORLD
+    for periodic, largest in ((True, 1.9), (True, 2.0), (False, 2.0)):
+        s = _pair(_mine(comm), distributed=True, periodic=(False, periodic, False))
+        s.set_scales(np.array([0.5, largest], np.float32)[_mine(comm)])
+        got = comm.allgather(len(_messages(s, 3, "periodic side along y is 4 long")))
+        expected = int(periodic and largest == 2.0)
+        assert got == [expected] + [0] * (comm.size - 1), f"on rank 0 only; got {got}"
+
+
 if __name__ == "__main__":
     script_main(test_one_rank_steppers_refuse_or_agree, test_sleeping_notice,
                 test_a_notice_turned_into_an_error_stops_no_rank, test_velocity_solve_notice,
-                test_tangential_restitution_notice)
+                test_tangential_restitution_notice, test_thin_periodic_side_notice)

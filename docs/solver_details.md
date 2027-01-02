@@ -256,9 +256,24 @@ mass-split M under MPI):
   writes keys. Until January 2027 the other one got the key too, with impulse 0, and half of the loaded
   pairs across a side started each substep from zero (`test_pair_ledger`, `test_periodic_bed.py`): beds on
   slopes crept, and with sleeping off 30 layers sank by 0.9 to 1.3 diameters. 1.0.2 and 1.1.0 have the double
-  key too, but there this repair alone changes nothing visible: they lose loaded pairs everywhere (`deep_beds.md`).
-  Limit: in a box thinner than two grain diameters a pair can touch directly *and* across the side.
-  Those are two contacts with one key, and both start from the impulse of one of them (how often: not measured).
+  key too, but there this repair alone brings no improvement: they lose loaded pairs everywhere (`deep_beds.md`).
+- **Thin periodic boxes.** Do not use `step` in a box thinner than 2.05 times the largest grain diameter along a
+  periodic side (for other shapes: the diameter of the sphere around them). `step` says so once in a `UserWarning`
+  (`thinPeriodicSide`); the radius is the one of the last substep, so growing grains are followed. Two things go wrong:
+  - *A contact across the side may not be solved at all* (older than the repair above). A grain gets one image per
+    axis, across its nearer side, so below $r_A + r_B + 2.1\,R_{max}$ a pair can be seen only as the manifold that the
+    solve leaves to its twin. The overlap correction holds the grain in place, but its velocity grows as in free fall. A
+    grain pressed on a fixed one: lost at 14 of 160 places of the pair in a box of 1.52 diameters, 1 of 160 at 2.02 and
+    at 2.04, none from 2.06 on. Gravity is not needed: an external force gives the same numbers, and an impact without
+    either is lost at the same 14 places.
+  - *A pair that touches directly and across the side shares one stored impulse* (below two diameters). In beds 1.2, 1.5
+    and 1.9 diameters deep 42, 40 and 17 % of the contacts between grains belong to such pairs, and about half of their
+    loaded ones start from the impulse of the other contact. Beds of eight layers still come to rest better than before
+    the repair (median speed 0.005 to 0.011 instead of 0.016 to 0.047, depths 1.1 to 1.9, g = 10), but one of 244
+    slid away as a whole, and at a depth of 1.05 none rests.
+  - `step_mpi` takes all images and loses no contact (0 of 160 at the same places, one and two ranks), but it is no way
+    out: its keys name the pair only, too, and its beds 1.1 to 1.7 diameters deep keep shaking (median speed 0.05 to 0.12,
+    12 starts). It gives the message with the same limit, for the side given to `init_mpi`.
 - **Closed pairs.** The solve takes a pair that touches at the start *or* at the predicted end of the
   substep, within $s = v_{rest}\,\Delta t + 10^{-4} R$; $v_{rest}$ is twice the speed that the forces on
   its bodies give in one substep, at least $2 g\,\Delta t$ (`src/contact_reach.hpp`). A pair not predicted

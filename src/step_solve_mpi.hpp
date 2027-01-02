@@ -283,6 +283,7 @@ inline void demStepMpi(Particles& P, ParticleHalo& halo, double rcut, int syncEv
   // pair report it at the same gap (a rank-local R_max dropped the pair on the rank whose own
   // grains are small while the other kept it).
   const float margin = vote.margin;
+  P.stepMaxRad = vote.rMax;
 
   if (P.growthFactor != -1.0f && P.growthRate != 0.0f) {
     P.growthFactor *= std::exp(P.growthRate * P.dt);

@@ -113,6 +113,29 @@ inline void generateGhosts(int numReal, int capacity, Domain dom, float skin,
   space.fence();
 }
 
+/// A periodic side that is too short, and the least length it needs; length 0: none is.
+struct ThinSide {
+  char axis = 'x';
+  float length = 0.0f, limit = 0.0f;
+};
+
+/// The shortest periodic side of `box`, if it is shorter than 2.05 times the largest diameter.
+/// generateGhosts gives a body one image per axis, across its nearer face. In a shorter box a pair
+/// (rA + rB + 2.1 rMax at most) can be seen only from the body of the higher index, and the solve
+/// of one rank leaves that manifold to a twin that is not there: the contact gets no impulse.
+inline ThinSide thinPeriodicSide(const Domain& box, float maxRadius) {
+  const float length[3] = {box.size.x, box.size.y, box.size.z};
+  const bool periodic[3] = {box.periodic_x, box.periodic_y, box.periodic_z};
+  ThinSide side{.axis = 'x', .length = 0.0f, .limit = 4.1f * maxRadius};
+  float shortest = side.limit;
+  for (int d = 0; d < 3; ++d)
+    if (periodic[d] && length[d] < shortest) {
+      side.axis = "xyz"[d];
+      side.length = shortest = length[d];
+    }
+  return side;
+}
+
 }  // namespace peclet::dem
 
 #endif  // DEM_PERIODICITY_HPP

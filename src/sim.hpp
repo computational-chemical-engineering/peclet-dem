@@ -243,6 +243,18 @@ class Simulation : public ShapeRegistry {
     tangentNoticeGiven_ = !gravityOn(P_) && impulseFrictionOn(P_);
     return tangentNoticeGiven_;
   }
+  /// The shortest periodic side of `box`, the box of the last step, ONCE and on rank 0 if it is too
+  /// short for contacts across it (thinPeriodicSide); else a length of 0. The radius is the one the
+  /// last substep worked with, so new sizes, shapes and growth are seen. The binding turns it into
+  /// a warning.
+  ThinSide takeThinSideNotice(const Domain& box) {
+    if (thinSideNoticeGiven_ || P_.velocityIterations <= 0 || !firstRank())
+      return {};
+    const ThinSide side = thinPeriodicSide(box, P_.stepMaxRad);
+    thinSideNoticeGiven_ = side.length > 0.0f;
+    return side;
+  }
+  const Domain& domain() const { return P_.domain; }
   // Select the single-GPU collision solves: true (default) = colored Gauss–Seidel for both the
   // restitution and the overlap solve, false = count-averaged Jacobi (legacy). For A/B validation.
   void setVelocityUseGS(bool useGS) { P_.velocityUseGS = useGS; }
@@ -985,6 +997,7 @@ class Simulation : public ShapeRegistry {
     demStepHertzMpi(P_, *halo_, P_.dt, substeps, skin_frac);
   }
   int rank() const { return halo_->rank(); }
+  Domain mpiBox() const { return halo_->box(); }  // the box of init_mpi, which step_mpi works in
   int numGhost() const { return halo_->numGhost(); }
   /// TEST-ONLY, C++ only: when on, every distributed XPBD substep copies its owned contacts (after
   /// the ownership partition) and the owned predicted state to host buffers
@@ -1126,6 +1139,7 @@ class Simulation : public ShapeRegistry {
   bool velocityNoticeGiven_ = false;  // takeVelocityNotice: once per simulation
   bool poissonNoticeGiven_ = false;   // takePoissonNotice: once per simulation
   bool tangentNoticeGiven_ = false;   // takeTangentNotice: once per simulation
+  bool thinSideNoticeGiven_ = false;  // takeThinSideNotice: once per simulation
   float pairRestitutionMax_ = 0.0f;   // largest restitution given to setPairMaterial
 #ifdef PECLET_DEM_MPI
   bool sleepingNoticeGiven_ = false;  // takeSleepingNotice: once per simulation

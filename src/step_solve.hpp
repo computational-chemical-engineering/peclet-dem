@@ -208,6 +208,7 @@ inline void demStep(Particles& P) {
   // size.
   const float maxRad = maxOwnedRadius(P);
   const float margin = 0.1f * maxRad;
+  P.stepMaxRad = maxRad;
 
   dropHertzList(P);
   beginSleepStep(P);

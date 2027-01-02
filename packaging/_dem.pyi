@@ -421,7 +421,7 @@ class Simulation:
 
     def step(self, n: int = 1) -> None:
         """
-        Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never called). One rank only: after init_mpi on more than one rank it raises RuntimeError; use step_mpi.
+        Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never called). One rank only: after init_mpi on more than one rank it raises RuntimeError; use step_mpi. A periodic side must be at least 2.05 times the largest particle diameter long (for a shape that is not a sphere: of the sphere around it), otherwise contacts across it can be lost; one UserWarning says so, also when particles grow into it.
         """
 
     def relax(self, n: int = 1) -> None:
@@ -535,7 +535,7 @@ class Simulation:
 
     def step_mpi(self, n: int = 1) -> None:
         """
-        Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, with halo exchange. Island sleeping (set_sleeping) is not part of it.
+        Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, with halo exchange. Island sleeping (set_sleeping) is not part of it. It gives the message of step about a periodic side (of init_mpi) below 2.05 times the largest diameter: no contact is lost here, but beds in such a box may not come to rest.
         """
 
     def step_hertz_mpi(self, substeps: int = 1, skin_frac: float = 0.30000001192092896) -> None:

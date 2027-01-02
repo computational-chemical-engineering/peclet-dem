@@ -107,6 +107,19 @@ void warnAboutTangent(Simulation& s) {
         "a collision can stop the sliding of the contact point, not reverse it. Set it to 0 to "
         "silence this message.");
 }
+// `side`: Simulation::takeThinSideNotice, length 0 for no message. `what`: the harm in this
+// stepper.
+void warnAboutThinSide(const peclet::dem::ThinSide& side, const char* what) {
+  if (side.length <= 0.0f)
+    return;
+  char message[500];
+  std::snprintf(message, sizeof message,
+                "the periodic side along %c is %.4g long, shorter than 2.05 times the largest "
+                "particle diameter (%.4g; for a shape that is not a sphere the diameter of the "
+                "sphere around it). %s Make that side longer.",
+                side.axis, side.length, side.limit, what);
+  warnAfterSteps(message);
+}
 // What step and step_mpi have to say after their steps.
 void warnAfterImpulseSteps(Simulation& s) {
   warnWithoutVelocitySolve(s);
@@ -736,11 +749,16 @@ NB_MODULE(_dem, m) {
           [](Simulation& s, int n) {
             s.step(n);
             warnAfterImpulseSteps(s);
+            warnAboutThinSide(s.takeThinSideNotice(s.domain()),
+                              "Contacts across it can be lost: the particle then keeps or gains "
+                              "speed as if nothing were there, although it is held in place.");
           },
           nb::arg("n") = 1,
           "Advance `n` XPBD substeps of the time step set by set_dt (raises if set_dt was never "
           "called). One rank only: after init_mpi on more than one rank it raises RuntimeError; "
-          "use step_mpi.")
+          "use step_mpi. A periodic side must be at least 2.05 times the largest particle diameter "
+          "long (for a shape that is not a sphere: of the sphere around it), otherwise contacts "
+          "across it can be lost; one UserWarning says so, also when particles grow into it.")
       .def("relax", &Simulation::relax, nb::arg("n") = 1,
            "Run `n` dynamics-free RELAXATION substeps: overlap removal only, no gravity and no "
            "velocity update -- the growth-packing protocol's settle move (dt = 0 inside; the "
@@ -966,10 +984,16 @@ NB_MODULE(_dem, m) {
                   "unlike in step(). Call set_sleeping(False) to state that and silence "
                   "this message.");
             warnAfterImpulseSteps(s);
+            warnAboutThinSide(s.takeThinSideNotice(s.mpiBox()),
+                              "Two particles can touch directly and across it; both contacts then "
+                              "share one stored impulse, and a bed may not come to rest.");
           },
           nb::arg("n") = 1,
           "Advance the distributed (MPI) simulation by `n` steps of the time step set by set_dt, "
-          "with halo exchange. Island sleeping (set_sleeping) is not part of it.")
+          "with halo exchange. Island sleeping (set_sleeping) is not part of it. It gives the "
+          "message "
+          "of step about a periodic side (of init_mpi) below 2.05 times the largest diameter: no "
+          "contact is lost here, but beds in such a box may not come to rest.")
       .def("step_hertz_mpi", &Simulation::stepHertzMpi, nb::arg("substeps") = 1,
            nb::arg("skin_frac") = 0.3f,
            "Advance `substeps` distributed explicit Hertz-Mindlin (force-based) steps of the time "

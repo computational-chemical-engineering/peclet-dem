@@ -1460,6 +1460,21 @@ class ParticleHalo {
     inited_ = true;
   }
   const peclet::core::decomp::BlockDecomposer<3>& decomposer() const { return dec_; }
+  /// The whole box of the distributed steps, as initMpi got it.
+  Domain box() const {
+    const auto& cells = dec_.globalSize();
+    Domain b{};
+    b.min = F3{static_cast<float>(map_.origin[0]), static_cast<float>(map_.origin[1]),
+               static_cast<float>(map_.origin[2])};
+    b.size = F3{static_cast<float>(map_.cellSize[0] * static_cast<double>(cells[0])),
+                static_cast<float>(map_.cellSize[1] * static_cast<double>(cells[1])),
+                static_cast<float>(map_.cellSize[2] * static_cast<double>(cells[2]))};
+    b.max = add3(b.min, b.size);
+    b.periodic_x = map_.periodic[0];
+    b.periodic_y = map_.periodic[1];
+    b.periodic_z = map_.periodic[2];
+    return b;
+  }
 
   /// Rank-level X (docs/contact_solve_framework.md §1.4; §12 S19): this rank's colour col(r) and
   /// the number of colours C of the rank graph, recomputed by gather() when the band or the
