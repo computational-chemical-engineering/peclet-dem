@@ -20,8 +20,10 @@ container builds: see [Install & run](https://computational-chemical-engineering
 > iterations or a smaller time step do not help. Dense flow is too fast (about 13 % through a hopper at a time step
 > of 0.03 sqrt(d / g)). Runs without gravity and `step_hertz` are not affected. It is repaired on `main` and in the
 > next release ([docs/deep_beds.md](docs/deep_beds.md)). Until then: for beds at rest use 1.0.0 with
-> `set_sleeping(False)`; for flow use `step_hertz` in calls of 100 steps or more, or 1.0.0 with
-> `set_sleeping(False)` and a time step of at most 0.008 sqrt(d / g) (about 2 % too fast).
+> `set_sleeping(False)`; for flow, and for everything else with friction that moves, use `step_hertz` in calls of
+> 100 steps or more (it refuses planes and periodic sides). For flows this replaces older advice on this page to use
+> 1.0.0 instead: grains that slide on each other under gravity feel too much friction in `step` there too. Every
+> known fault and what to do: [known faults of `step()`](https://github.com/computational-chemical-engineering/peclet/blob/main/docs/KNOWN_FAULTS_DEM.md).
 > To check a result: `compute_overlaps()` above 0.05 diameters in a bed at rest.
 
 Performance-portable Discrete Element Method (DEM) particle simulation: an XPBD solver with SDF-based point-shell collision detection. Built on **Kokkos + ArborX**, so the same source runs on **CUDA, HIP (AMD/LUMI), and OpenMP** backends (selected at build time by the install prefix). Optional MPI for domain partitioning, with **nanobind** Python bindings (zero-copy, via scikit-build-core) for scripting and visualization.
