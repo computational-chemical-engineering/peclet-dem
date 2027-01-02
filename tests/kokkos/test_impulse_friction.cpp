@@ -5,8 +5,9 @@
 //             trace K / l |J|), V the speeds that go in, l the smallest eigenvalue of K. Taking the
 //             normal part out of the sliding velocity once instead of twice breaks this bound.
 //   sticks  : no sliding at all, velocity along n: no number that is not finite, and no friction
-//             beyond the rounding. The sideways response is 0 here. Two things keep the 0/0 out (the
-//             question before the division, and the fallback after it): the test sees only both missing.
+//             beyond the rounding. The sideways response is 0 here. Two things keep the 0/0 out:
+//             the question before the division and the fallback after it. This sees only both
+//             missing.
 //   flap    : a held body that turns about one axis (K has rank 1): friction against the sliding,
 //             min(mu J_n, what stops it).
 #include <cmath>
