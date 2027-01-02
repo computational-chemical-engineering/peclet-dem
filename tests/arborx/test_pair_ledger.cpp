@@ -37,15 +37,15 @@ struct Across {
   }
 };
 
-/// A host copy of the first `n` rows of `view`.
+/// A host copy of the first `n` rows of `view`; of the whole view if it has columns, whose first
+/// rows are not contiguous on a GPU.
 template <class V>
 auto first(const V& view, int n) {
-  const auto rows = Kokkos::pair<int, int>(0, n);
   if constexpr (V::rank() == 1)
-    return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Kokkos::subview(view, rows));
-  else
     return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
-                                               Kokkos::subview(view, rows, Kokkos::ALL));
+                                               Kokkos::subview(view, Kokkos::pair<int, int>(0, n)));
+  else
+    return Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), view);
 }
 
 struct LedgerProbe : Simulation {
