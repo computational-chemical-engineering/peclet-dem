@@ -72,7 +72,8 @@ struct ImpulseFriction {
     // spheres; a body with unequal moments also starts to slide sideways.
     const F3 t = scale3(vt, 1.0f / speed), s = cross3v(j.normal, t);
     const float across = response(j, s, s), cross = response(j, s, t), direct = response(j, t, t);
-    float tilt = across > 0.0f ? cross / across : 0.0f;  // across is 0 where t is rounding along n
+    // across is 0 where t is rounding along n; the fallback below would catch the 0/0 as well
+    float tilt = across > 0.0f ? cross / across : 0.0f;
     float left = direct - tilt * cross;  // response along t with the sideways motion stopped too
     // A held body (no mass on either side) that turns about one axis moves the contact point along
     // one line only: nothing is left, and the friction points straight against the sliding.
