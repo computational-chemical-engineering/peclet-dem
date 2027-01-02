@@ -52,8 +52,9 @@ judgement call in the moment.
   from approach velocities: a listed pair approaches in every step before it touches, and the friction came
   out 0.64 to 5.9 times the right one. That pass is left for `'jacobi'` only. Take the normal part out of
   the sliding velocity twice before normalising it: a sticking contact ends at exactly zero, and one pass
-  leaves rounding along the normal (0/0, NaN). Gates:
-  `test_impulse_friction.py`, `mpi/test_impulse_friction_mpi.py`.
+  leaves rounding along the normal (0/0, NaN). A held body that turns about one axis has no sideways
+  response: friction straight against the sliding there, not none. Gates: `tests/kokkos/test_impulse_friction.cpp`
+  (the function alone), `test_impulse_friction.py`, `mpi/test_impulse_friction_mpi.py`.
 - **The overlap projection stays translation-only, with the translational diagonal
   `invM_A + invM_B`** (`docs/contact_physics_followups.md` §3, 2026-09-26). `computeW`'s rotational
   term described a rotation never applied. Rotation in the position phase was rejected: it does not

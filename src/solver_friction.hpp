@@ -54,10 +54,11 @@ struct ImpulseFriction {
            dot3(cross3v(j.a.arm, s), spinChange(j.a, cross3v(j.a.arm, t))) +
            dot3(cross3v(j.b.arm, s), spinChange(j.b, cross3v(j.b.arm, t)));
   }
-  KOKKOS_INLINE_FUNCTION void operator()(const FiredImpulse& j) const {
+  /// The friction impulse on body a; zero where there is none.
+  KOKKOS_INLINE_FUNCTION F3 impulse(const FiredImpulse& j) const {
     const float bound = (j.mu >= 0.0f ? j.mu : frictionDynamic) * j.magnitude;
     if (bound <= 0.0f)
-      return;
+      return F3{0, 0, 0};
     const F3 vB = j.b.slot >= 0 ? pointVelocity(j.b) : j.wallVel;
     const F3 v = sub3(pointVelocity(j.a), vB);
     // The normal part goes out twice: the first time leaves the rounding of v, and where the
@@ -66,21 +67,33 @@ struct ImpulseFriction {
     const F3 vt = sub3(v1, scale3(j.normal, dot3(v1, j.normal)));
     const float speed = Kokkos::sqrt(dot3(vt, vt));
     if (speed <= 0.0f)
-      return;
+      return F3{0, 0, 0};
     // The 2 x 2 response in the tangent plane: t along the sliding, s across it. `tilt` is zero for
     // spheres; a body with unequal moments also starts to slide sideways.
     const F3 t = scale3(vt, 1.0f / speed), s = cross3v(j.normal, t);
-    const float across = response(j, s, s);
-    if (!(across > 0.0f))  // exactly no sliding: vt is rounding along n and s is zero
-      return;
-    const float cross = response(j, s, t);
-    const float tilt = cross / across;
-    const float along = speed / (response(j, t, t) - tilt * cross);
+    const float across = response(j, s, s), cross = response(j, s, t), direct = response(j, t, t);
+    float tilt = across > 0.0f ? cross / across : 0.0f;  // across is 0 where t is rounding along n
+    float left = direct - tilt * cross;  // response along t with the sideways motion stopped too
+    // A held body (no mass on either side) that turns about one axis moves the contact point along
+    // one line only: nothing is left, and the friction points straight against the sliding.
+    const bool held = !(j.a.invMass + j.b.invMass > 0.0f);
+    if (!(left > (held ? 1e-4f * direct : 0.0f))) {
+      tilt = 0.0f;
+      left = direct;
+    }
+    if (!(left > 0.0f))
+      return F3{0, 0, 0};
+    const float along = speed / left;
     const float stop = along * Kokkos::sqrt(1.0f + tilt * tilt);  // size of the full impulse
-    const F3 impulse = scale3(sub3(scale3(s, tilt), t), along * Kokkos::fmin(1.0f, bound / stop));
-    kickBody(velPred, angVelPred, j.a, impulse, cross3v(j.a.arm, impulse));
+    return scale3(sub3(scale3(s, tilt), t), along * Kokkos::fmin(1.0f, bound / stop));
+  }
+  KOKKOS_INLINE_FUNCTION void operator()(const FiredImpulse& j) const {
+    const F3 kick = impulse(j);
+    if (kick.x == 0.0f && kick.y == 0.0f && kick.z == 0.0f)
+      return;
+    kickBody(velPred, angVelPred, j.a, kick, cross3v(j.a.arm, kick));
     if (j.b.slot >= 0)
-      kickBody(velPred, angVelPred, j.b, scale3(impulse, -1.0f), cross3v(impulse, j.b.arm));
+      kickBody(velPred, angVelPred, j.b, scale3(kick, -1.0f), cross3v(kick, j.b.arm));
   }
 };
 

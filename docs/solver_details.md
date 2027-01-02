@@ -297,10 +297,12 @@ mass-split M under MPI):
   cube 3 and 22; ellipsoid 4:1:1 11 to 14 and 30; box 4:1:1 13 and 42. The cone solve under gravity
   gives a median of 3 degrees for the ellipsoid 4:1:1, so the two routes differ for long grains.
   A lasting contact that sticks is iterated until the sliding is the rounding of the velocity. The
-  normal part is therefore taken out of $\mathbf v_t$ twice before it is normalised, and a contact
-  without any sideways response gets no friction: otherwise the direction is noise, or 0/0.
+  normal part is therefore taken out of $\mathbf v_t$ twice before it is normalised; taken out once, what is
+  left points along the normal, and its sideways part is noise or 0/0. A held body (no mass)
+  that turns about one axis moves its contact point along one line only, and $\mathbf K$ has no inverse:
+  its friction points straight against the sliding, at most $\mu J_n$.
   The tangential restitution is not used without gravity; a step says so once in a `UserWarning` when
-  there is a friction. Gates: `tests/python/test_impulse_friction.py`,
+  there is a friction. Gates: `tests/kokkos/test_impulse_friction.cpp`, `tests/python/test_impulse_friction.py`,
   `tests/python/mpi/test_impulse_friction_mpi.py`. Up to 1.1.0 a separate pass took the bound from
   every listed pair in every iteration, touching or not, without the restitution: 0.64 to 5.9 times
   the right impulse in one collision, depending on the gap at the start of the step.
